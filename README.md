@@ -17,6 +17,7 @@ Triagen is a multi-tenant GitHub Pull Request review platform that automates fir
 - [Repository Structure](#repository-structure)
 - [Getting Started](#getting-started)
 - [API Overview](#api-overview)
+- [Evaluation & Langfuse Tracing](#evaluation--langfuse-tracing)
 - [Development Roadmap](#development-roadmap)
 - [License](#license)
 
@@ -241,6 +242,72 @@ All application endpoints are versioned under `/api/v1/`:
 - **Analytics**: `/analytics/overview`, `/reviews`, `/agents`, `/developers`
 - **GitHub App**: `/api/v1/github/install-url`, `/repositories`, `/repositories/connect`
 - **Health**: `GET /health`, `GET /ready`
+
+---
+
+## Evaluation & Langfuse Tracing
+
+Triagen tracks both **review pipeline telemetry** and **automated evaluation experiments** with **Langfuse**. On December 16, 2026, the latest synthetic experiment matched **4 of 4 expected finding locations** and returned **zero findings on both clean fixtures**, while a live local verification against AgroVision PR #5 posted **4 of 4 valid inline comments** (with manual review confirming 1 of the 4 identified a supported coverage gap—demonstrating why Triagen evaluates both comment placement and finding quality).
+
+### How a Review Reaches Langfuse
+
+```mermaid
+flowchart LR
+    A[GitHub webhook] --> B[FastAPI]
+    B --> C[Redis-backed Celery queue]
+    C --> D[Worker starts the review trace]
+    D --> E[Fetch PR diff and PostgreSQL team memory]
+    E --> F[Triage and parallel specialist agents]
+    F --> G[Aggregate findings and check inline locations]
+    G --> H[Post GitHub review and save outcome]
+```
+
+Each review maps to a single Langfuse **trace**, where pipeline stages are **observations** and each LLM call is a **generation** capturing the model name, latency, and token usage. FastAPI and Celery share a run ID so webhook ingestion returns immediately while the worker records the full pipeline; automatic webhook redeliveries reuse that run ID, whereas intentional re-reviews receive a fresh ID.
+
+- **Privacy & Data Scope**: Local PR traces export IDs, counts, line coordinates, status, and usage while keeping prompts, model responses, and source code inside the review pipeline. Hosted experiments retain readable inputs and outputs for the six approved synthetic fixtures.
+- **Context Sources**: PR reviews read team memory from PostgreSQL; Pinecone spans appear whenever a vector lookup runs inside an active trace (see [`server/README.md`](server/README.md)).
+
+### Evaluation Metrics
+
+| Metric | What It Checks |
+|---|---|
+| `agent_output_valid` | Returned agent response matches the expected schema and supported values. |
+| `triage_route_valid` | Triage recommends agent names recognized by the worker. |
+| `finding_anchors_valid` | Proposed inline locations map to valid lines in the PR diff with sufficient patch evidence. |
+| `review_completed` | Review reached GitHub and Triagen persisted its successful outcome. |
+| `expected_finding_anchor_recall` | A finding starts on an approved file and line range from the labeled fixture (checks placement; a reviewer still validates reasoning). |
+| `clean_pr_has_no_findings` | A fixture labeled clean produces an empty findings list. |
+
+> **Finding Anchors**: Each inline GitHub comment targets new-file line numbers from the PR patch; every line in a proposed range must appear on the right side of that patch. Findings without a verified anchor fall back to the review summary.
+
+### Six-Fixture Experiments
+
+Experiments ran against dataset snapshot `2026-12-16T01:37:33.385510+00:00` using `gpt-4o-mini` for triage and specialists and `gpt-4o` for aggregation across 4 labeled-location fixtures and 2 clean fixtures ([Hosted dataset](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/datasets/cmxpdma7209xjad0k1182yocn/items) · [`server/evals/pr_review_v1.json`](server/evals/pr_review_v1.json)):
+
+| Run | Expected Locations Matched | Clean Fixtures with Zero Findings | Findings with Valid Inline Locations |
+|---|---:|---:|---:|
+| [Original baseline](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/experiments/results?baseline=657c5bac66a33013) | 1 of 4 | 1 of 2 | 6 of 6 |
+| [Verified line selection](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/experiments/results?baseline=3ef9af2671e05914) | 2 of 4 | 2 of 2 | 5 of 5 |
+| [Finding prompts revised](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/experiments/results?baseline=53ef82e98bd0143d) | 2 of 4 | 2 of 2 | 6 of 6 |
+| [Replacement ranges narrowed](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/experiments/results?baseline=98a2b98e91dd2c11) | 4 of 4 | 1 of 2 | 6 of 6 |
+| [Documentation filter added](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/experiments/results?baseline=942809df8f449c2a) | 4 of 4 | 2 of 2 | 4 of 4 |
+
+Key improvements driven by these runs:
+- **Style Anchoring** — Trims replacement lines that exactly match surrounding patch text so findings target the changed line (e.g., line 2 instead of an unchanged declaration on line 1) while preserving indentation.
+- **Boundary Checks Before Cosmetics** — Updated the Style prompt to inspect boundary logic (such as `configured_size or 10` overriding an explicit zero) before suggesting naming tweaks, narrowing the anchor to line 2.
+- **Clean Docstring Filtering** — Updated Style and Aggregator prompts to require a concrete documentation error or misleading omission, eliminating false-positive docstring expansions on clean PRs.
+
+### Live Verification on AgroVision PR #5
+
+Using signed local webhook deliveries, the FastAPI API and Celery worker executed the full pipeline and posted reviews directly to the PR commit. The initial live trace recorded **19 observations**, **6 model calls**, and **14,077 tokens** ([Initial live trace](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/traces/1476e0f9e9bd8badf7ca2a15e03fc848)).
+
+| Review | Valid Inline Locations | Observation |
+|---|---:|---|
+| [Initial review](https://github.com/IT24102821/AgroVision/pull/5#pullrequestreview-6364941758) | 4 of 7 | Two findings pointed to `backend/app/main.py:65` and one to `backend/tests/test_api.py:81`, falling between diff hunks. |
+| [Line-selection rerun](https://github.com/IT24102821/AgroVision/pull/5#pullrequestreview-6365065121) | 4 of 4 | Langfuse confirmed zero invalid or unverifiable locations; GitHub displayed all four inline comments. |
+| [Latest prompt rerun](https://github.com/IT24102821/AgroVision/pull/5#pullrequestreview-6365377985) | 4 of 4 | Review completed and anchor checks passed; manual audit found one supported upload-timeout coverage gap while flagging three low-value comments. |
+
+The latest run accurately caught the missing upload-timeout test (HTTP 408 handler without test coverage), while the remaining three comments either repeated behaviors already covered in the PR (HTTP 415 for missing `Content-Type`, `x-request-id` health check assertion) or suggested moving a nested helper without a concrete issue—highlighting why manual audits alongside Langfuse traces remain essential ([Latest trace](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/traces/a7af22e6499f6b592ffe814ba6239570) · [Reviewed PR diff](https://github.com/IT24102821/AgroVision/pull/5/files)).
 
 ---
 

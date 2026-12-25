@@ -108,3 +108,13 @@ variable "client_max_instances" {
   type        = number
   default     = 5
 }
+
+variable "langfuse" {
+  description = "Optional Langfuse configuration for the review worker. Supply Secret Manager secret names."
+  type = object({
+    base_url          = string
+    public_key_secret = string
+    secret_key_secret = string
+  })
+  default = null
+}

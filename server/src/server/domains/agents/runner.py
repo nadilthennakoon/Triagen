@@ -7,9 +7,11 @@ import time
 from typing import Any
 
 from openai import AsyncOpenAI
+from pydantic import BaseModel
 
 from server.config import Settings, get_settings
 from server.infrastructure import get_logger
+from server.infrastructure.observability import observe, update
 
 logger = get_logger(__name__)
 
@@ -57,18 +59,26 @@ async def run_openai_agent(
     client = get_openai_client(settings)
     start_time = time.perf_counter()
 
-    response = await client.chat.completions.create(
-        model=model_name,
-        messages=[
-            {"role": "system", "content": system_instruction},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=temperature,
-        max_tokens=max_output_tokens,
-        response_format={"type": "json_object"},
-    )
-
-    elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+    with observe("openai-chat-completion", "generation", model=model_name) as generation:
+        response = await client.chat.completions.create(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+            max_tokens=max_output_tokens,
+            response_format={"type": "json_object"},
+        )
+        elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+        if generation is not None:
+            update(
+                generation,
+                model=getattr(response, "model", None) or model_name,
+                usage_details=response.usage.model_dump(exclude_none=True)
+                if isinstance(response.usage, BaseModel)
+                else None,
+            )
 
     raw_text = "{}"
     if response.choices and response.choices[0].message.content:
@@ -120,12 +130,21 @@ async def generate_embeddings(
 
     try:
         client = get_openai_client(settings)
-        response = await client.embeddings.create(
-            model=model,
-            input=input_list,
-        )
+        with observe(
+            "openai-embedding", "embedding", model=model, input={"item_count": len(input_list)}
+        ) as embedding:
+            response = await client.embeddings.create(model=model, input=input_list)
+            if embedding is not None:
+                usage = getattr(response, "usage", None)
+                update(
+                    embedding,
+                    model=getattr(response, "model", None) or model,
+                    usage_details={"input": usage.prompt_tokens, "total": usage.total_tokens}
+                    if usage is not None
+                    else None,
+                )
         sorted_items = sorted(response.data, key=lambda item: item.index)
         return [list(item.embedding) for item in sorted_items]
     except Exception as e:
-        logger.warning("generate_embeddings_failed", model=model, error=str(e))
+        logger.warning("generate_embeddings_failed", model=model, error_type=type(e).__name__)
         return [[] for _ in input_list]

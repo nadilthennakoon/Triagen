@@ -28,9 +28,10 @@ async def publish_review_event(
     try:
         redis = get_redis()
         await redis.publish(channel, json.dumps(event_data))
-        logger.debug("sse_event_published", channel=channel, event=event_type)
     except Exception as e:
         logger.warning("sse_publish_failed", channel=channel, error=str(e))
+    else:
+        logger.debug("sse_event_published", channel=channel, event_type=event_type)
 
 
 async def stream_review_events(

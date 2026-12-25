@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from server.domains.agents.base import AgentFindingList, BaseAgent
+from server.domains.github.diff import PATCH_LINE_GUIDANCE, numbered_patch
 from server.domains.github.schemas import PRDiffContext
 
 
@@ -21,7 +22,8 @@ class SecurityAgent(BaseAgent[AgentFindingList]):
         for file in context.files:
             if file.patch:
                 file_diffs.append(
-                    f"### File: `{file.filename}` ({file.status})\n```diff\n{file.patch}\n```"
+                    f"### File: `{file.filename}` ({file.status})\n"
+                    f"```diff\n{numbered_patch(file)}\n```"
                 )
 
         diff_body = "\n\n".join(file_diffs) if file_diffs else context.raw_diff[:15000]
@@ -32,6 +34,8 @@ Repository: {context.repo_full_name}
 Author: {context.author}
 
 ## Changed Files & Patches
+{PATCH_LINE_GUIDANCE}
+
 {diff_body}
 
 Thoroughly inspect the changed lines for security vulnerabilities, secrets,

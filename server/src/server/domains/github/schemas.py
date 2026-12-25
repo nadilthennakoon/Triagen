@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -132,6 +133,9 @@ class InlineComment(BaseModel):
     path: str
     line: int
     body: str
+    side: Literal["RIGHT"] = "RIGHT"
+    start_line: int | None = None
+    start_side: Literal["RIGHT"] | None = None
 
 
 class GitHubReviewPayload(BaseModel):

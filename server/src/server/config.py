@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     openai_pro_model: str = "gpt-4o"
     embedding_model: str = "text-embedding-3-small"
 
+    # Langfuse
+    langfuse_tracing_enabled: bool = False
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = ""
+
     # ── Pinecone ─────────────────────────────────────────────────────────
     pinecone_api_key: str = ""
     pinecone_index_name: str = "pullsense"

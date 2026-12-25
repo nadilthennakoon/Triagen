@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 from celery import Celery
+from celery.signals import worker_process_shutdown, worker_shutdown  # type: ignore[import-untyped]
 
 from server.config import get_settings
 from server.infrastructure.database import import_all_models
+from server.infrastructure.observability import shutdown_worker_client
 
 # Ensure all SQLAlchemy models are registered before Celery tasks execute
 import_all_models()
 
 settings = get_settings()
+
+
+def _shutdown_observability(**_kwargs: object) -> None:
+    shutdown_worker_client()
+
+
+worker_process_shutdown.connect(_shutdown_observability)
+worker_shutdown.connect(_shutdown_observability)
 
 celery_app = Celery(
     "pullsense",

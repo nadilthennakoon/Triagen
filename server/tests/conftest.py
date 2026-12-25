@@ -18,6 +18,10 @@ os.environ["CLERK_SECRET_KEY"] = "sk_test_mock"
 os.environ["CLERK_WEBHOOK_SECRET"] = "whsec_mock"
 os.environ["CLERK_JWKS_URL"] = "https://mock.clerk.accounts.dev/.well-known/jwks.json"
 os.environ["OPENAI_API_KEY"] = "sk-test-mock"
+os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
+os.environ["LANGFUSE_BASE_URL"] = ""
 
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4

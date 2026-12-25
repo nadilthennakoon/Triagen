@@ -131,6 +131,7 @@ module "cloud_run" {
   github_app_id         = var.github_app_id
   clerk_publishable_key = var.clerk_publishable_key
   secret_names          = module.secret_manager.secret_names
+  langfuse              = var.langfuse
   api_min_instances     = var.api_min_instances
   worker_min_instances  = 1
   client_min_instances  = 0

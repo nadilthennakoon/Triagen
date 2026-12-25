@@ -3,17 +3,32 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+import time
+from collections.abc import Callable, Coroutine, Sequence
+from json import JSONDecodeError
 from typing import Any
+
+from pydantic import ValidationError
 
 from server.config import Settings, get_settings
 from server.domains.agents.aggregator import AggregatorAgent
 from server.domains.agents.base import (
+    AgentFindingList,
     AggregatorOutput,
+    BaseAgent,
     RawFinding,
     TriageOutput,
 )
 from server.domains.agents.codebase_context import CodebaseContextAgent
+from server.domains.agents.evaluation import (
+    CLASSIFICATIONS,
+    ROUTES,
+    SEVERITIES,
+    SPECIALISTS,
+    agent_output_valid,
+    finding_anchor_counts,
+    triage_route_valid,
+)
 from server.domains.agents.runner import AgentExecutionResult
 from server.domains.agents.security import SecurityAgent
 from server.domains.agents.style import StyleAgent
@@ -22,10 +37,30 @@ from server.domains.agents.triage import TriageAgent
 from server.domains.github.schemas import PRDiffContext
 from server.domains.memory.schemas import MemoryContextBundle
 from server.infrastructure import get_logger
+from server.infrastructure.observability import observe, score, tracing_active, update
 
 logger = get_logger(__name__)
 
 ProgressCallback = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
+
+
+def _finding_summary(
+    findings: Sequence[RawFinding], context: PRDiffContext
+) -> list[dict[str, Any]]:
+    ordinals = {file.filename: index for index, file in enumerate(context.files, start=1)}
+    summary = []
+    for finding in findings[:20]:
+        agent_name = getattr(finding, "agent_name", None)
+        summary.append(
+            {
+                "file_ordinal": ordinals.get(finding.file_path) if finding.file_path else None,
+                "severity": finding.severity if finding.severity in SEVERITIES else "unknown",
+                "source_agent": agent_name if agent_name in SPECIALISTS else None,
+                "start_line": finding.start_line,
+                "end_line": finding.end_line,
+            }
+        )
+    return summary
 
 
 class AgentTelemetry:
@@ -62,12 +97,14 @@ class ReviewOrchestrationResult:
         agent_telemetries: list[AgentTelemetry],
         total_tokens: int,
         total_duration_ms: int,
+        failed_specialists: int = 0,
     ) -> None:
         self.triage = triage
         self.aggregator_output = aggregator_output
         self.agent_telemetries = agent_telemetries
         self.total_tokens = total_tokens
         self.total_duration_ms = total_duration_ms
+        self.failed_specialists = failed_specialists
 
 
 class ReviewOrchestrator:
@@ -90,8 +127,19 @@ class ReviewOrchestrator:
         on_progress: ProgressCallback | None = None,
     ) -> ReviewOrchestrationResult:
         """Execute the multi-stage review pipeline: Triage -> Parallel Agents -> Aggregator."""
-        import time
+        with observe("review-pipeline", "chain") as pipeline:
+            return await self._run_pipeline(
+                context, memory_bundle, rag_snippets, on_progress, pipeline
+            )
 
+    async def _run_pipeline(
+        self,
+        context: PRDiffContext,
+        memory_bundle: MemoryContextBundle | None,
+        rag_snippets: list[str] | None,
+        on_progress: ProgressCallback | None,
+        pipeline: Any,
+    ) -> ReviewOrchestrationResult:
         start_time = time.perf_counter()
         telemetries: list[AgentTelemetry] = []
 
@@ -99,7 +147,7 @@ class ReviewOrchestrator:
         if on_progress:
             await on_progress("review.triaging", {"stage": "triaging"})
 
-        triage_output, triage_exec = await self.triage_agent.run(context)
+        triage_output, triage_exec = await self._run_agent(self.triage_agent, context)
         telemetries.append(
             AgentTelemetry(
                 agent_name="triage",
@@ -125,53 +173,47 @@ class ReviewOrchestrator:
 
         # ── Step 2: Parallel Review Agents ───────────────────────────
         active_agents = triage_output.recommended_agents or ["security", "style", "test_coverage"]
-        agent_tasks: list[Any] = []
-
+        selected: list[BaseAgent[AgentFindingList]] = []
         if "security" in active_agents:
-            agent_tasks.append(
-                self._run_review_agent("security", self.security_agent, context, on_progress)
-            )
-
+            selected.append(self.security_agent)
         if "style" in active_agents:
-            agent_tasks.append(
-                self._run_review_agent("style", self.style_agent, context, on_progress)
-            )
-
+            selected.append(self.style_agent)
         if "test_coverage" in active_agents or "tests" in active_agents:
-            agent_tasks.append(
-                self._run_review_agent(
-                    "test_coverage", self.test_coverage_agent, context, on_progress
-                )
-            )
-
+            selected.append(self.test_coverage_agent)
         if memory_bundle or rag_snippets or "codebase_context" in active_agents:
-            agent_tasks.append(
-                self._run_review_agent(
-                    "codebase_context",
-                    self.codebase_context_agent,
-                    context,
-                    on_progress,
-                    memory_bundle=memory_bundle,
-                    rag_snippets=rag_snippets,
-                )
-            )
+            selected.append(self.codebase_context_agent)
+        used_fallback = (
+            "recommended_agents" not in triage_output.model_fields_set
+            or not triage_output.recommended_agents
+            or not selected
+        )
+        if not selected:
+            selected = [self.security_agent, self.style_agent]
+        update(
+            pipeline,
+            metadata={
+                "dispatched_agents": [agent.name for agent in selected],
+                "used_fallback": used_fallback,
+            },
+        )
 
-        # Default fallback if no agents selected
-        if not agent_tasks:
-            agent_tasks.append(
-                self._run_review_agent("security", self.security_agent, context, on_progress)
-            )
-            agent_tasks.append(
-                self._run_review_agent("style", self.style_agent, context, on_progress)
-            )
-
-        results = await asyncio.gather(*agent_tasks, return_exceptions=True)
+        results = await asyncio.gather(
+            *(
+                self._run_review_agent(agent, context, on_progress, memory_bundle, rag_snippets)
+                for agent in selected
+            ),
+            return_exceptions=True,
+        )
 
         collected_findings: dict[str, list[RawFinding]] = {}
+        failed_specialists = 0
         for res in results:
             if isinstance(res, Exception):
-                logger.error("review_agent_failed", error=str(res))
+                failed_specialists += 1
+                logger.error("review_agent_failed", error_type=type(res).__name__)
                 continue
+            if isinstance(res, BaseException):
+                raise res
 
             agent_name, findings, exec_res = res
             collected_findings[agent_name] = findings
@@ -191,7 +233,9 @@ class ReviewOrchestrator:
         if on_progress:
             await on_progress("review.aggregating", {"stage": "aggregating"})
 
-        aggregator_output, aggregator_exec = await self.aggregator_agent.run(
+        update(pipeline, output={"failed_specialists": failed_specialists})
+        aggregator_output, aggregator_exec = await self._run_agent(
+            self.aggregator_agent,
             context,
             triage=triage_output,
             agent_findings=collected_findings,
@@ -212,42 +256,33 @@ class ReviewOrchestrator:
         total_duration_ms = int((time.perf_counter() - start_time) * 1000)
         total_tokens = sum(t.input_tokens + t.output_tokens for t in telemetries)
 
-        if on_progress:
-            await on_progress(
-                "review.completed",
-                {
-                    "stage": "completed",
-                    "total_findings": len(aggregator_output.findings),
-                    "duration_ms": total_duration_ms,
-                },
-            )
-
         return ReviewOrchestrationResult(
             triage=triage_output,
             aggregator_output=aggregator_output,
             agent_telemetries=telemetries,
             total_tokens=total_tokens,
             total_duration_ms=total_duration_ms,
+            failed_specialists=failed_specialists,
         )
 
     async def _run_review_agent(
         self,
-        agent_name: str,
-        agent: Any,
+        agent: BaseAgent[AgentFindingList],
         context: PRDiffContext,
         on_progress: ProgressCallback | None = None,
-        memory_bundle: Any | None = None,
+        memory_bundle: MemoryContextBundle | None = None,
         rag_snippets: list[str] | None = None,
     ) -> tuple[str, list[RawFinding], AgentExecutionResult]:
+        agent_name = agent.name
         if on_progress:
             await on_progress(f"agent.{agent_name}.started", {"agent": agent_name})
 
         if agent_name == "codebase_context":
-            finding_list, exec_result = await agent.run(
-                context, memory_bundle=memory_bundle, rag_snippets=rag_snippets
+            finding_list, exec_result = await self._run_agent(
+                agent, context, memory_bundle=memory_bundle, rag_snippets=rag_snippets
             )
         else:
-            finding_list, exec_result = await agent.run(context)
+            finding_list, exec_result = await self._run_agent(agent, context)
 
         if on_progress:
             await on_progress(
@@ -256,3 +291,81 @@ class ReviewOrchestrator:
             )
 
         return agent_name, finding_list.findings, exec_result
+
+    async def _run_agent[T: (TriageOutput, AgentFindingList, AggregatorOutput)](
+        self, agent: BaseAgent[T], context: PRDiffContext, **kwargs: Any
+    ) -> tuple[T, AgentExecutionResult]:
+        if not tracing_active():
+            return await agent.run(context, **kwargs)
+
+        trace_input: dict[str, Any] = {
+            "model": agent.model_name,
+            "changed_files": context.changed_files_count,
+            "additions": context.additions,
+            "deletions": context.deletions,
+        }
+        if agent.name == "codebase_context":
+            memory = kwargs.get("memory_bundle")
+            trace_input["memory_counts"] = {
+                "organization": len(memory.org_memories) if memory else 0,
+                "repository": len(memory.repo_memories) if memory else 0,
+                "developer": len(memory.developer_memories) if memory else 0,
+            }
+            trace_input["rag_snippet_count"] = min(5, len(kwargs.get("rag_snippets") or []))
+        if agent.name == "aggregator":
+            trace_input["findings_by_agent"] = {
+                name: len(findings) for name, findings in kwargs["agent_findings"].items()
+            }
+
+        with observe(agent.name, "agent", input=trace_input) as observation:
+            try:
+                output, execution = await agent.run(context, **kwargs)
+            except (JSONDecodeError, ValidationError):
+                score(observation, "agent_output_valid", False)
+                raise
+            if observation is not None:
+                self._record_agent_evaluation(observation, output, context)
+            return output, execution
+
+    @staticmethod
+    def _record_agent_evaluation(
+        observation: Any,
+        output: TriageOutput | AgentFindingList | AggregatorOutput,
+        context: PRDiffContext,
+    ) -> None:
+        score(observation, "agent_output_valid", agent_output_valid(output))
+        if isinstance(output, TriageOutput):
+            score(observation, "triage_route_valid", triage_route_valid(output))
+            update(
+                observation,
+                output={
+                    "classification": output.classification
+                    if output.classification in CLASSIFICATIONS
+                    else "unknown",
+                    "risk_score": output.risk_score,
+                    "recommended_agents": [
+                        name for name in output.recommended_agents[:20] if name in ROUTES
+                    ],
+                    "unknown_routes": sum(name not in ROUTES for name in output.recommended_agents),
+                },
+            )
+            return
+
+        trace_output: dict[str, Any] = {
+            "findings": _finding_summary(output.findings, context),
+            "findings_count": len(output.findings),
+        }
+        if isinstance(output, AggregatorOutput):
+            anchors = finding_anchor_counts(output.findings, context)
+            if anchors["invalid"]:
+                score(observation, "finding_anchors_valid", False)
+            elif anchors["valid"] and not anchors["unverifiable"]:
+                score(observation, "finding_anchors_valid", True)
+            distinct_findings = {finding.model_dump_json() for finding in output.findings}
+            trace_output.update(
+                summary_present=bool(output.summary.strip()),
+                summary_length=len(output.summary),
+                exact_duplicate_count=len(output.findings) - len(distinct_findings),
+                anchor_counts=anchors,
+            )
+        update(observation, output=trace_output)

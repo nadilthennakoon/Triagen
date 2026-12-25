@@ -129,6 +129,7 @@ module "cloud_run" {
   github_app_id         = var.github_app_id
   clerk_publishable_key = var.clerk_publishable_key
   secret_names          = module.secret_manager.secret_names
+  langfuse              = var.langfuse
   api_min_instances     = 2  # Zero cold-start for API
   api_max_instances     = 20
   worker_min_instances  = 2  # Constant concurrency for review workers

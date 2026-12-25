@@ -45,6 +45,8 @@ class ReviewRepository:
         pull_request_id: str,
         webhook_event_id: str | None = None,
         status: str = "pending",
+        *,
+        review_id: str | None = None,
     ) -> Review:
         """Create a new review in pending status."""
         review = Review(
@@ -52,6 +54,8 @@ class ReviewRepository:
             webhook_event_id=webhook_event_id,
             status=status,
         )
+        if review_id is not None:
+            review.id = review_id
         self._session.add(review)
         await self._session.flush()
         logger.info("review_created", review_id=review.id, pr_id=pull_request_id)

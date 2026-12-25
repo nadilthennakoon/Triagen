@@ -72,21 +72,21 @@ jobs:
           docker push $IMAGE_URI
           docker push $LATEST_URI
 
-      # 3. Deploy FastAPI Backend API to Cloud Run
-      - name: Deploy FastAPI Backend to Cloud Run
-        uses: google-github-actions/deploy-cloudrun@v2
-        with:
-          service: triagen-prod-api
-          region: ${{ env.REGION }}
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPOSITORY }}/triagen-api:${{ github.sha }}
-
-      # 4. Deploy Celery Review Worker to Cloud Run
+      # 3. Upgrade the review worker before the API publishes new review tasks
       - name: Deploy Celery Worker to Cloud Run
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: triagen-prod-worker
           region: ${{ env.REGION }}
           image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPOSITORY }}/triagen-worker:${{ github.sha }}
+
+      # 4. Deploy FastAPI Backend API to Cloud Run
+      - name: Deploy FastAPI Backend to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: triagen-prod-api
+          region: ${{ env.REGION }}
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPOSITORY }}/triagen-api:${{ github.sha }}
 
       # 5. Deploy Next.js Frontend Client to Cloud Run
       - name: Deploy Next.js Frontend to Cloud Run

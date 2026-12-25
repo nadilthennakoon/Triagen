@@ -289,6 +289,31 @@ resource "google_cloud_run_v2_service" "worker" {
           }
         }
       }
+      dynamic "env" {
+        for_each = var.langfuse == null ? {} : {
+          LANGFUSE_TRACING_ENABLED = "true"
+          LANGFUSE_BASE_URL        = var.langfuse.base_url
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = var.langfuse == null ? {} : {
+          LANGFUSE_PUBLIC_KEY = var.langfuse.public_key_secret
+          LANGFUSE_SECRET_KEY = var.langfuse.secret_key_secret
+        }
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = env.value
+              version = "latest"
+            }
+          }
+        }
+      }
     }
   }
 }

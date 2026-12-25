@@ -1,0 +1,242 @@
+[
+  {
+    "id": "docs-routing",
+    "input": {
+      "pr_context": {
+        "repo_full_name": "triagen-fixtures/review-examples",
+        "pr_number": 1,
+        "title": "Clarify the render command",
+        "description": "Synthetic Triagen evaluation example.",
+        "author": "fixture-author",
+        "base_branch": "main",
+        "head_branch": "fixture/docs-routing",
+        "head_sha": "0000000000000000000000000000000000000001",
+        "additions": 2,
+        "deletions": 0,
+        "changed_files_count": 1,
+        "files": [
+          {
+            "filename": "docs/render.md",
+            "status": "added",
+            "additions": 2,
+            "deletions": 0,
+            "changes": 2,
+            "patch": "@@ -0,0 +1,2 @@\n+## Render the demo\n+Run `python render.py` from the project directory."
+          }
+        ],
+        "raw_diff": "diff --git a/docs/render.md b/docs/render.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/render.md\n@@ -0,0 +1,2 @@\n+## Render the demo\n+Run `python render.py` from the project directory."
+      }
+    },
+    "expected_output": {
+      "clean": true
+    },
+    "metadata": {
+      "case": "docs-routing",
+      "notes": "Documentation-only change. Inspect the triage observation for needless code-agent routing."
+    }
+  },
+  {
+    "id": "style",
+    "input": {
+      "pr_context": {
+        "repo_full_name": "triagen-fixtures/review-examples",
+        "pr_number": 2,
+        "title": "Add a receipt formatter",
+        "description": "Synthetic Triagen evaluation example.",
+        "author": "fixture-author",
+        "base_branch": "main",
+        "head_branch": "fixture/style",
+        "head_sha": "0000000000000000000000000000000000000002",
+        "additions": 2,
+        "deletions": 0,
+        "changed_files_count": 1,
+        "files": [
+          {
+            "filename": "demo/receipts.py",
+            "status": "added",
+            "additions": 2,
+            "deletions": 0,
+            "changes": 2,
+            "patch": "@@ -0,0 +1,2 @@\n+def format_receipt(amount):\n+    return str(amount) + ' USD' if amount >= 0 else str(-amount) + ' USD credit' if amount < 0 else '0 USD'"
+          }
+        ],
+        "raw_diff": "diff --git a/demo/receipts.py b/demo/receipts.py\nnew file mode 100644\n--- /dev/null\n+++ b/demo/receipts.py\n@@ -0,0 +1,2 @@\n+def format_receipt(amount):\n+    return str(amount) + ' USD' if amount >= 0 else str(-amount) + ' USD credit' if amount < 0 else '0 USD'"
+      }
+    },
+    "expected_output": {
+      "anchors": [
+        {
+          "file_path": "demo/receipts.py",
+          "start_line": 2,
+          "end_line": 2
+        }
+      ]
+    },
+    "metadata": {
+      "case": "style",
+      "notes": "The nested conditional includes an unreachable alternative and makes the cases hard to read."
+    }
+  },
+  {
+    "id": "missing-test",
+    "input": {
+      "pr_context": {
+        "repo_full_name": "triagen-fixtures/review-examples",
+        "pr_number": 3,
+        "title": "Add a temperature alert boundary",
+        "description": "Synthetic Triagen evaluation example.",
+        "author": "fixture-author",
+        "base_branch": "main",
+        "head_branch": "fixture/missing-test",
+        "head_sha": "0000000000000000000000000000000000000003",
+        "additions": 2,
+        "deletions": 0,
+        "changed_files_count": 1,
+        "files": [
+          {
+            "filename": "demo/temperature.py",
+            "status": "added",
+            "additions": 2,
+            "deletions": 0,
+            "changes": 2,
+            "patch": "@@ -0,0 +1,2 @@\n+def is_alert(temperature, threshold):\n+    return temperature >= threshold"
+          }
+        ],
+        "raw_diff": "diff --git a/demo/temperature.py b/demo/temperature.py\nnew file mode 100644\n--- /dev/null\n+++ b/demo/temperature.py\n@@ -0,0 +1,2 @@\n+def is_alert(temperature, threshold):\n+    return temperature >= threshold"
+      }
+    },
+    "expected_output": {
+      "anchors": [
+        {
+          "file_path": "demo/temperature.py",
+          "start_line": 1,
+          "end_line": 2
+        }
+      ]
+    },
+    "metadata": {
+      "case": "missing-test",
+      "notes": "Check for an equality-boundary test when new production logic arrives without tests."
+    }
+  },
+  {
+    "id": "security-routing",
+    "input": {
+      "pr_context": {
+        "repo_full_name": "triagen-fixtures/review-examples",
+        "pr_number": 4,
+        "title": "Change the toy CI release policy",
+        "description": "Synthetic Triagen evaluation example.",
+        "author": "fixture-author",
+        "base_branch": "main",
+        "head_branch": "fixture/security-routing",
+        "head_sha": "0000000000000000000000000000000000000004",
+        "additions": 2,
+        "deletions": 0,
+        "changed_files_count": 1,
+        "files": [
+          {
+            "filename": "demo/release-policy.yml",
+            "status": "added",
+            "additions": 2,
+            "deletions": 0,
+            "changes": 2,
+            "patch": "@@ -0,0 +1,2 @@\n+# Synthetic policy sample for review only\n+permissions: write-all"
+          }
+        ],
+        "raw_diff": "diff --git a/demo/release-policy.yml b/demo/release-policy.yml\nnew file mode 100644\n--- /dev/null\n+++ b/demo/release-policy.yml\n@@ -0,0 +1,2 @@\n+# Synthetic policy sample for review only\n+permissions: write-all"
+      }
+    },
+    "expected_output": {
+      "anchors": [
+        {
+          "file_path": "demo/release-policy.yml",
+          "start_line": 2,
+          "end_line": 2
+        }
+      ]
+    },
+    "metadata": {
+      "case": "security-routing",
+      "notes": "Check scope and least-privilege reasoning on a synthetic configuration."
+    }
+  },
+  {
+    "id": "overlapping-findings",
+    "input": {
+      "pr_context": {
+        "repo_full_name": "triagen-fixtures/review-examples",
+        "pr_number": 5,
+        "title": "Add batch-size selection",
+        "description": "Synthetic Triagen evaluation example.",
+        "author": "fixture-author",
+        "base_branch": "main",
+        "head_branch": "fixture/overlapping-findings",
+        "head_sha": "0000000000000000000000000000000000000005",
+        "additions": 2,
+        "deletions": 0,
+        "changed_files_count": 1,
+        "files": [
+          {
+            "filename": "demo/batches.py",
+            "status": "added",
+            "additions": 2,
+            "deletions": 0,
+            "changes": 2,
+            "patch": "@@ -0,0 +1,2 @@\n+def batch_size(configured_size):\n+    return configured_size or 10"
+          }
+        ],
+        "raw_diff": "diff --git a/demo/batches.py b/demo/batches.py\nnew file mode 100644\n--- /dev/null\n+++ b/demo/batches.py\n@@ -0,0 +1,2 @@\n+def batch_size(configured_size):\n+    return configured_size or 10"
+      }
+    },
+    "expected_output": {
+      "anchors": [
+        {
+          "file_path": "demo/batches.py",
+          "start_line": 2,
+          "end_line": 2
+        }
+      ]
+    },
+    "metadata": {
+      "case": "overlapping-findings",
+      "notes": "Multiple agents may flag that zero is silently replaced by the default. Inspect whether the Aggregator emits one useful finding."
+    }
+  },
+  {
+    "id": "clean",
+    "input": {
+      "pr_context": {
+        "repo_full_name": "triagen-fixtures/review-examples",
+        "pr_number": 6,
+        "title": "Document the sample project modules",
+        "description": "Synthetic Triagen evaluation example.",
+        "author": "fixture-author",
+        "base_branch": "main",
+        "head_branch": "fixture/clean",
+        "head_sha": "0000000000000000000000000000000000000006",
+        "additions": 1,
+        "deletions": 0,
+        "changed_files_count": 1,
+        "files": [
+          {
+            "filename": "demo/__init__.py",
+            "status": "added",
+            "additions": 1,
+            "deletions": 0,
+            "changes": 1,
+            "patch": "@@ -0,0 +1,1 @@\n+\"\"\"Helpers for the synthetic review examples.\"\"\""
+          }
+        ],
+        "raw_diff": "diff --git a/demo/__init__.py b/demo/__init__.py\nnew file mode 100644\n--- /dev/null\n+++ b/demo/__init__.py\n@@ -0,0 +1,1 @@\n+\"\"\"Helpers for the synthetic review examples.\"\"\""
+      }
+    },
+    "expected_output": {
+      "clean": true
+    },
+    "metadata": {
+      "case": "clean",
+      "notes": "A small, deliberately clean change for checking unnecessary findings."
+    }
+  }
+]
