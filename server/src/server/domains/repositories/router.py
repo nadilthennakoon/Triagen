@@ -173,9 +173,11 @@ async def connect_repositories(
 
     # Ensure organization has github_installation_id linked
     from server.domains.auth.models import Organization
+
     org = await db.get(Organization, org_id)
     if org and not org.github_installation_id:
         from server.domains.github.auth import get_app_installations
+
         installs = await get_app_installations()
         if installs and "id" in installs[0]:
             org.github_installation_id = str(installs[0]["id"])

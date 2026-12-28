@@ -73,17 +73,14 @@ export default function ReviewDetailPage({
     };
   }, [reviewId, getToken]);
 
+  const reviewStatus = review?.status;
+
   // Set up SSE listener for live review progress only when review is active
   useEffect(() => {
-    if (!review) return;
-
-    // If review is in terminal state, ensure live status is off and do not connect SSE
-    if (review.status === "completed" || review.status === "failed") {
-      setIsLive(false);
+    if (!reviewStatus || reviewStatus === "completed" || reviewStatus === "failed") {
       return;
     }
 
-    setIsLive(true);
     const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
     const sseUrl = `${apiBase}/api/v1/reviews/${reviewId}/stream`;
     let eventSource: EventSource | null = null;
@@ -128,13 +125,12 @@ export default function ReviewDetailPage({
       };
     } catch (err) {
       console.warn("SSE connection error:", err);
-      setIsLive(false);
     }
 
     return () => {
       eventSource?.close();
     };
-  }, [reviewId, review?.status, loadReview]);
+  }, [reviewId, reviewStatus, loadReview]);
 
   const findings = review?.findings || [];
   const filteredFindings = findings.filter((f) => {
