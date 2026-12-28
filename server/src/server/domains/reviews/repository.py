@@ -32,7 +32,7 @@ class ReviewRepository:
             select(Review)
             .where(Review.id == review_id)
             .options(
-                selectinload(Review.pull_request),
+                selectinload(Review.pull_request).selectinload(PullRequest.repository),
                 selectinload(Review.findings),
                 selectinload(Review.agent_runs),
             )
@@ -45,6 +45,8 @@ class ReviewRepository:
         pull_request_id: str,
         webhook_event_id: str | None = None,
         status: str = "pending",
+        *,
+        review_id: str | None = None,
     ) -> Review:
         """Create a new review in pending status."""
         review = Review(
@@ -52,6 +54,8 @@ class ReviewRepository:
             webhook_event_id=webhook_event_id,
             status=status,
         )
+        if review_id is not None:
+            review.id = review_id
         self._session.add(review)
         await self._session.flush()
         logger.info("review_created", review_id=review.id, pr_id=pull_request_id)
@@ -127,7 +131,8 @@ class ReviewRepository:
             .limit(limit)
             .offset(offset)
             .options(
-                selectinload(Review.pull_request),
+                selectinload(Review.pull_request).selectinload(PullRequest.repository),
+                selectinload(Review.findings),
             )
         )
         result = await self._session.execute(stmt)
@@ -235,6 +240,7 @@ class RepositoryEntityRepository:
             )
             self._session.add(repo)
         else:
+            repo.organization_id = organization_id
             repo.full_name = full_name
             repo.name = name
             repo.default_branch = default_branch

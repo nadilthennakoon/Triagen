@@ -67,6 +67,12 @@ variable "pinecone_api_key" {
   sensitive   = true
 }
 
+variable "openai_api_key" {
+  description = "OpenAI API Key"
+  type        = string
+  sensitive   = true
+}
+
 variable "db_tier" {
   description = "Cloud SQL machine tier (e.g. db-custom-2-7680 or db-f1-micro)"
   type        = string
@@ -95,4 +101,14 @@ variable "client_image" {
   description = "Initial Docker image for Next.js Client"
   type        = string
   default     = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
+variable "langfuse" {
+  description = "Optional Langfuse configuration for the review worker. Supply Secret Manager secret names."
+  type = object({
+    base_url          = string
+    public_key_secret = string
+    secret_key_secret = string
+  })
+  default = null
 }

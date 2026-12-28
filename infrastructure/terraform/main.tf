@@ -19,7 +19,6 @@ locals {
     "run.googleapis.com",
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
-    "aiplatform.googleapis.com",
   ]
 }
 
@@ -97,6 +96,7 @@ module "secret_manager" {
   clerk_secret_key             = var.clerk_secret_key
   clerk_webhook_signing_secret = var.clerk_webhook_signing_secret
   pinecone_api_key             = var.pinecone_api_key
+  openai_api_key               = var.openai_api_key
   database_url                 = module.cloud_sql.database_url
 
   depends_on = [google_project_service.services]
@@ -131,6 +131,7 @@ module "cloud_run" {
   github_app_id         = var.github_app_id
   clerk_publishable_key = var.clerk_publishable_key
   secret_names          = module.secret_manager.secret_names
+  langfuse              = var.langfuse
   api_min_instances     = var.api_min_instances
   worker_min_instances  = 1
   client_min_instances  = 0

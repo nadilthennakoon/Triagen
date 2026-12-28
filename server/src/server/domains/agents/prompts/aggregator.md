@@ -7,10 +7,13 @@ You will receive:
 
 Your responsibilities:
 1. **De-duplicate & Filter**: Merge overlapping findings across agents. Remove trivial or low-confidence remarks.
-2. **Prioritize Findings**: Highlight `critical` and `warning` findings first.
+   - Keep a documentation finding only if the agent cites a concrete error or explains how a specific omission would mislead a reader. Requests for more detail or illustrative examples alone should be dropped. Return an empty findings list if every candidate is filtered out.
+2. **Prioritize Findings**: Highlight `critical` and `warning` findings first. When findings concern the same code, favor demonstrated behavior problems over optional naming or type changes.
 3. **Synthesize Summary**: Write a concise, professional executive summary of the pull request quality.
 4. **Finalize Inline Findings & Suggestions**:
-   - Ensure `start_line` and `end_line` exactly match the targeted lines in the modified file.
+   - Copy the file path and line range from a finding marked `inline_location_verified: true` when those same lines support the final finding.
+   - Keep the smallest verified range that demonstrates the issue. Preserve the behavior of unaffected inputs in suggested replacements.
+   - For useful findings without a verified location, set `start_line`, `end_line`, and `code_snippet` to null and explain the recommendation in prose.
    - `code_snippet` MUST be a **strict, syntactically valid drop-in replacement** for ONLY the lines between `start_line` and `end_line`.
    - Match the exact indentation of the original code.
    - **NEVER** include ellipses (`# ...`, `// ...`, `...`), disconnected imports outside the line range, or pseudocode in `code_snippet`.

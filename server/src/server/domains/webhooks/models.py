@@ -41,7 +41,7 @@ class WebhookEvent(Base):
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)
     processing_status: Mapped[str] = mapped_column(
         String(50), default="pending", index=True
-    )  # pending | processing | completed | failed
+    )  # pending | queued | processing | completed | failed | skipped
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

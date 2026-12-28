@@ -98,6 +98,7 @@ module "secret_manager" {
   clerk_secret_key             = var.clerk_secret_key
   clerk_webhook_signing_secret = var.clerk_webhook_signing_secret
   pinecone_api_key             = var.pinecone_api_key
+  openai_api_key               = var.openai_api_key
   database_url                 = module.cloud_sql.database_url
 }
 
@@ -128,6 +129,7 @@ module "cloud_run" {
   github_app_id         = var.github_app_id
   clerk_publishable_key = var.clerk_publishable_key
   secret_names          = module.secret_manager.secret_names
+  langfuse              = var.langfuse
   api_min_instances     = 2  # Zero cold-start for API
   api_max_instances     = 20
   worker_min_instances  = 2  # Constant concurrency for review workers

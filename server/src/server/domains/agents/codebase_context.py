@@ -6,12 +6,13 @@ from typing import Any
 
 from server.config import Settings
 from server.domains.agents.base import AgentFindingList, BaseAgent
+from server.domains.github.diff import PATCH_LINE_GUIDANCE, numbered_patch
 from server.domains.github.schemas import PRDiffContext
 from server.domains.memory.schemas import MemoryContextBundle
 
 
 class CodebaseContextAgent(BaseAgent[AgentFindingList]):
-    """Codebase Context Agent (Gemini Flash) examining architectural consistency and RAG context."""
+    """Codebase Context Agent (OpenAI) examining architectural consistency and RAG context."""
 
     name: str = "codebase_context"
     system_prompt_filename: str = "codebase_context.md"
@@ -31,7 +32,7 @@ class CodebaseContextAgent(BaseAgent[AgentFindingList]):
         for f in context.files:
             if f.patch:
                 hdr = f"### File: {f.filename} (+{f.additions}/-{f.deletions})"
-                file_diffs.append(f"{hdr}\n```diff\n{f.patch}\n```")
+                file_diffs.append(f"{hdr}\n```diff\n{numbered_patch(f)}\n```")
 
         diff_body = "\n\n".join(file_diffs) if file_diffs else context.raw_diff[:15000]
 
@@ -60,6 +61,8 @@ Author: {context.author}
 {rag_section}
 
 ## Changed Files & Patches
+{PATCH_LINE_GUIDANCE}
+
 {diff_body}
 
 Evaluate whether the pull request obeys team architecture patterns and

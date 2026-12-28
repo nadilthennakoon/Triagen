@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -18,10 +19,12 @@ from server.domains.reviews.schemas import (
     ReviewFindingResponse,
     ReviewResponse,
 )
+from server.infrastructure import get_logger
 from server.infrastructure.database import get_db_session
 from server.infrastructure.sse import stream_review_events
 
 router = APIRouter(prefix="/reviews", tags=["Reviews"])
+logger = get_logger(__name__)
 
 
 @router.get("", response_model=list[ReviewResponse])
@@ -121,9 +124,15 @@ async def trigger_re_review(
             detail="Cannot re-review without original webhook event",
         )
 
-    from server.workers.review_tasks import process_github_pr_review
+    from server.workers.review_tasks import enqueue_pr_review
 
-    process_github_pr_review.delay(review.webhook_event_id)
+    run_id = str(uuid4())
+    try:
+        await enqueue_pr_review(review.webhook_event_id, run_id, trigger="re-review")
+    except Exception as error:
+        logger.warning("celery_enqueue_failed", review_id=run_id, error_type=type(error).__name__)
+        raise
+    logger.info("enqueued_pr_review_task", event_id=review.webhook_event_id, review_id=run_id)
 
     return {"status": "accepted", "message": "Re-review initiated"}
 
@@ -300,7 +309,7 @@ async def seed_demo_data(
         run1 = ReviewAgentRun(
             review_id=rev1.id,
             agent_name="triage",
-            model_used="gemini-2.5-flash",
+            model_used="gpt-4o-mini",
             status="completed",
             duration_ms=350,
             input_tokens=450,
@@ -309,7 +318,7 @@ async def seed_demo_data(
         run2 = ReviewAgentRun(
             review_id=rev1.id,
             agent_name="security",
-            model_used="gemini-2.5-flash",
+            model_used="gpt-4o-mini",
             status="completed",
             duration_ms=1100,
             input_tokens=1200,
@@ -318,7 +327,7 @@ async def seed_demo_data(
         run3 = ReviewAgentRun(
             review_id=rev1.id,
             agent_name="aggregator",
-            model_used="gemini-2.5-pro",
+            model_used="gpt-4o",
             status="completed",
             duration_ms=650,
             input_tokens=2100,

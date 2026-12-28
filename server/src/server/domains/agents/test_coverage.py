@@ -6,11 +6,12 @@ from typing import Any
 
 from server.config import Settings
 from server.domains.agents.base import AgentFindingList, BaseAgent
+from server.domains.github.diff import PATCH_LINE_GUIDANCE, numbered_patch
 from server.domains.github.schemas import PRDiffContext
 
 
 class TestCoverageAgent(BaseAgent[AgentFindingList]):
-    """Test Coverage Agent (Gemini Flash) auditing test additions, mocks, and edge cases."""
+    """Test Coverage Agent (OpenAI) auditing test additions, mocks, and edge cases."""
 
     __test__ = False
     name: str = "test_coverage"
@@ -25,7 +26,7 @@ class TestCoverageAgent(BaseAgent[AgentFindingList]):
         for f in context.files:
             if f.patch:
                 hdr = f"### File: {f.filename} (+{f.additions}/-{f.deletions})"
-                file_diffs.append(f"{hdr}\n```diff\n{f.patch}\n```")
+                file_diffs.append(f"{hdr}\n```diff\n{numbered_patch(f)}\n```")
 
         diff_body = "\n\n".join(file_diffs) if file_diffs else context.raw_diff[:15000]
 
@@ -35,6 +36,8 @@ Repository: {context.repo_full_name}
 Author: {context.author}
 
 ## Changed Files & Patches
+{PATCH_LINE_GUIDANCE}
+
 {diff_body}
 
 Audit the code changes for test coverage, missing assertions, untested error paths,

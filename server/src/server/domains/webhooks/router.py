@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.config import Settings, get_settings
@@ -50,47 +53,72 @@ async def handle_github_webhook(
 
     action = payload.get("action")
 
-    # Store raw webhook event for idempotency and audit log
-    webhook_event = WebhookEvent(
+    delivery_key = f"gh_{delivery_id}"
+    statement = insert(WebhookEvent).values(
         source="github",
         event_type=event_type,
         action=action,
-        delivery_id=f"gh_{delivery_id}",
+        delivery_id=delivery_key,
         headers=dict(request.headers),
         payload=payload,
         processing_status="pending",
     )
-    db.add(webhook_event)
-    await db.commit()
-    await db.refresh(webhook_event)
-
-    logger.info(
-        "github_webhook_received",
-        event_type=event_type,
-        action=action,
-        delivery_id=delivery_id,
-        event_id=webhook_event.id,
+    created_id = await db.scalar(
+        statement.on_conflict_do_nothing(index_elements=[WebhookEvent.delivery_id]).returning(
+            WebhookEvent.id
+        )
     )
+    await db.commit()
+    webhook_event = await db.scalar(
+        select(WebhookEvent).where(WebhookEvent.delivery_id == delivery_key).with_for_update()
+    )
+    assert webhook_event is not None
+    event_id = webhook_event.id
+    event_type, action, payload = (
+        webhook_event.event_type,
+        webhook_event.action,
+        webhook_event.payload,
+    )
+    logger.info("github_webhook_received", event_id=event_id, duplicate=created_id is None)
 
-    # Enqueue background task based on event type
-    if event_type == "pull_request" and action in {"opened", "synchronize", "reopened"}:
-        try:
-            from server.workers.review_tasks import process_github_pr_review
+    # Enqueue background review task ONLY when a PR is newly opened or reopened
+    if event_type == "pull_request" and action in {"opened", "reopened"}:
+        pr_data = payload.get("pull_request", {})
+        pr_state = pr_data.get("state")
+        head_ref = pr_data.get("head", {}).get("ref")
+        base_ref = pr_data.get("base", {}).get("ref")
 
-            process_github_pr_review.delay(webhook_event.id)
-            logger.info("enqueued_pr_review_task", event_id=webhook_event.id)
-        except Exception as e:
-            logger.warning("celery_enqueue_failed", error=str(e))
-            # Even if Celery is offline during local test, webhook is saved in DB
-    elif event_type in {"installation", "installation_repositories"}:
+        # Only trigger for open PRs with distinct source/target branches
+        if (
+            pr_state == "open"
+            and head_ref != base_ref
+            and webhook_event.processing_status == "pending"
+        ):
+            run_id = str(uuid5(NAMESPACE_URL, f"triagen:github-review:{event_id}"))
+            try:
+                from server.workers.review_tasks import enqueue_pr_review
+
+                await enqueue_pr_review(event_id, run_id, trigger="webhook")
+            except Exception as error:
+                logger.warning(
+                    "celery_enqueue_failed",
+                    event_id=event_id,
+                    review_id=run_id,
+                    error_type=type(error).__name__,
+                )
+            else:
+                webhook_event.processing_status = "queued"
+                logger.info("enqueued_pr_review_task", event_id=event_id, review_id=run_id)
+    elif created_id and event_type in {"installation", "installation_repositories"}:
         try:
             from server.workers.sync_tasks import sync_github_installation
 
-            sync_github_installation.delay(webhook_event.id)
+            sync_github_installation.delay(event_id)
         except Exception as e:
             logger.warning("celery_enqueue_failed", error=str(e))
 
-    return {"status": "accepted", "event_id": str(webhook_event.id)}
+    await db.commit()
+    return {"status": "accepted", "event_id": str(event_id)}
 
 
 async def _verify_clerk_webhook(
