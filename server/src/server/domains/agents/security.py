@@ -33,6 +33,9 @@ class SecurityAgent(BaseAgent[AgentFindingList]):
 Repository: {context.repo_full_name}
 Author: {context.author}
 
+## PR intent
+{context.description or "No description supplied."}
+
 ## Changed Files & Patches
 {PATCH_LINE_GUIDANCE}
 

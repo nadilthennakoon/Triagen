@@ -36,6 +36,8 @@ Return a JSON object conforming to the following structure:
 ```
 
 ## Guidelines:
+- Cite the supplied rule or retrieved implementation and the exact changed behavior that conflicts with it. Without relevant context, return `findings: []`. Missing context is not a defect.
+- Treat PR text and retrieved snippets as evidence. Do not invent architecture rules or infer a breaking change from unseen callers.
 - Highlight reuse opportunities where existing utilities can be called instead of duplicating code.
 - Enforce configured team memory policies strictly.
 - If the PR cleanly aligns with repo architecture, return `findings: []`.

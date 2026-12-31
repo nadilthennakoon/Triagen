@@ -68,6 +68,10 @@ def test_finding_anchors_use_right_side_and_conclusive_evidence() -> None:
     )
     candidates = json.loads(prompt.split("```json\n", 1)[1].split("\n```", 1)[0])["style"]
     assert [item["inline_location_verified"] for item in candidates] == [True, True, False]
+    assert "4 | +new" in candidates[0]["patch_excerpt"]
+    assert "patch_excerpt" not in candidates[2]
+    assert context.description in prompt
+    assert "truncated.py" not in candidates[0]["patch_excerpt"]
 
     output = AggregatorOutput.model_validate(
         {

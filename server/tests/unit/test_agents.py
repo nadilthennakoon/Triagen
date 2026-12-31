@@ -215,6 +215,9 @@ def test_aggregator_agent_prompt_and_parse() -> None:
         agent_findings={"security": [security_finding]},
     )
     assert "Unverified JWT" in prompt
+    assert context.description in prompt
+    assert "return jwt.decode" in prompt
+    assert "def test_auth" not in prompt
 
     parsed = agent.parse_output(
         {
@@ -236,6 +239,19 @@ def test_aggregator_agent_prompt_and_parse() -> None:
     )
     assert len(parsed.findings) == 1
     assert "critical" in parsed.summary
+
+
+async def test_empty_specialist_results_cannot_create_findings(monkeypatch) -> None:
+    response = {
+        "summary": "Review complete",
+        "findings": [{"title": "Extra", "description": "New"}],
+    }
+    monkeypatch.setattr(
+        "server.domains.agents.base.run_openai_agent",
+        AsyncMock(return_value=AgentExecutionResult(raw_text="", parsed_json=response)),
+    )
+    output, _ = await AggregatorAgent().run(_sample_pr_context(), agent_findings={"style": []})
+    assert output.findings == []
 
 
 @pytest.mark.asyncio

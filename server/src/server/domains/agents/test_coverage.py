@@ -29,11 +29,16 @@ class TestCoverageAgent(BaseAgent[AgentFindingList]):
                 file_diffs.append(f"{hdr}\n```diff\n{numbered_patch(f)}\n```")
 
         diff_body = "\n\n".join(file_diffs) if file_diffs else context.raw_diff[:15000]
+        filenames = "\n".join(file.filename for file in context.files)
 
         return f"""
 # Pull Request: #{context.pr_number} - {context.title}
 Repository: {context.repo_full_name}
 Author: {context.author}
+
+## PR intent and changed files
+{context.description or "No description supplied."}
+{filenames}
 
 ## Changed Files & Patches
 {PATCH_LINE_GUIDANCE}
