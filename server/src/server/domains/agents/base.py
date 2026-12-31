@@ -27,7 +27,7 @@ class TriageOutput(BaseModel):
     classification: str = "medium"  # small | medium | large | critical
     summary: str = ""
     risk_score: int = 5
-    recommended_agents: list[str] = Field(default_factory=lambda: ["security", "style"])
+    recommended_agents: list[str] = Field(default_factory=list)
 
 
 class RawFinding(BaseModel):

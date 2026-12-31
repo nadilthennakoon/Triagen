@@ -17,6 +17,7 @@ from server.domains.agents.base import (
     TriageOutput,
 )
 from server.domains.agents.codebase_context import CodebaseContextAgent
+from server.domains.agents.routing import SPECIALISTS, normalize_routes, routing_policy
 from server.domains.agents.runner import AgentExecutionResult
 from server.domains.agents.security import SecurityAgent
 from server.domains.agents.style import StyleAgent
@@ -35,8 +36,6 @@ ProgressCallback = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
 
 CLASSIFICATIONS = frozenset({"small", "medium", "large", "critical"})
 SEVERITIES = frozenset({"critical", "warning", "suggestion", "info"})
-SPECIALISTS = frozenset({"security", "style", "test_coverage", "codebase_context"})
-ROUTES = SPECIALISTS | {"tests"}
 
 
 def _finding_anchor_counts(
@@ -124,6 +123,7 @@ class ReviewOrchestrationResult:
         total_tokens: int,
         total_duration_ms: int,
         failed_specialists: int = 0,
+        routing: dict[str, Any] | None = None,
     ) -> None:
         self.triage = triage
         self.aggregator_output = aggregator_output
@@ -131,6 +131,7 @@ class ReviewOrchestrationResult:
         self.total_tokens = total_tokens
         self.total_duration_ms = total_duration_ms
         self.failed_specialists = failed_specialists
+        self.routing = routing or {}
 
 
 class ReviewOrchestrator:
@@ -173,7 +174,10 @@ class ReviewOrchestrator:
         if on_progress:
             await on_progress("review.triaging", {"stage": "triaging"})
 
-        triage_output, triage_exec = await self._run_agent(self.triage_agent, context)
+        policy = routing_policy(context, has_context=bool(memory_bundle or rag_snippets))
+        triage_output, triage_exec = await self._run_agent(
+            self.triage_agent, context, policy=policy
+        )
         telemetries.append(
             AgentTelemetry(
                 agent_name="triage",
@@ -198,30 +202,43 @@ class ReviewOrchestrator:
             )
 
         # ── Step 2: Parallel Review Agents ───────────────────────────
-        active_agents = triage_output.recommended_agents or ["security", "style", "test_coverage"]
-        selected: list[BaseAgent[AgentFindingList]] = []
-        if "security" in active_agents:
-            selected.append(self.security_agent)
-        if "style" in active_agents:
-            selected.append(self.style_agent)
-        if "test_coverage" in active_agents or "tests" in active_agents:
-            selected.append(self.test_coverage_agent)
-        if memory_bundle or rag_snippets or "codebase_context" in active_agents:
-            selected.append(self.codebase_context_agent)
-        used_fallback = (
-            "recommended_agents" not in triage_output.model_fields_set
-            or not triage_output.recommended_agents
-            or not selected
-        )
-        if not selected:
-            selected = [self.security_agent, self.style_agent]
-        update(
-            pipeline,
-            metadata={
-                "dispatched_agents": [agent.name for agent in selected],
-                "used_fallback": used_fallback,
-            },
-        )
+        recommended = triage_output.recommended_agents
+        raw = triage_exec.parsed_json
+        _, valid = normalize_routes(raw.get("recommended_agents"))
+        required = set(policy.required)
+        fallback_reason = None
+        if "recommended_agents" not in raw:
+            fallback_reason = "missing_recommendations"
+        elif not valid:
+            fallback_reason = "invalid_recommendations"
+        elif policy.incomplete:
+            fallback_reason = "incomplete_file_list"
+        elif required.difference(recommended):
+            fallback_reason = "missing_required_routes"
+        if policy.incomplete and not required.difference({"codebase_context"}) and not recommended:
+            required.update(("security", "style", "test_coverage"))
+        active_agents = required.union(recommended)
+        selected = [
+            agent
+            for agent in (
+                self.security_agent,
+                self.style_agent,
+                self.test_coverage_agent,
+                self.codebase_context_agent,
+            )
+            if agent.name in active_agents
+        ]
+        routing = {
+            "recommended_agents": recommended,
+            "required_agents": list(policy.required),
+            "added_agents": [
+                name for name in SPECIALISTS if name in active_agents and name not in recommended
+            ],
+            "dispatched_agents": [agent.name for agent in selected],
+            "used_fallback": fallback_reason is not None,
+            "fallback_reason": fallback_reason,
+        }
+        update(pipeline, metadata=routing)
 
         results = await asyncio.gather(
             *(
@@ -289,6 +306,7 @@ class ReviewOrchestrator:
             total_tokens=total_tokens,
             total_duration_ms=total_duration_ms,
             failed_specialists=failed_specialists,
+            routing=routing,
         )
 
     async def _run_review_agent(
@@ -364,9 +382,11 @@ class ReviewOrchestrator:
                     else "unknown",
                     "risk_score": output.risk_score,
                     "recommended_agents": [
-                        name for name in output.recommended_agents[:20] if name in ROUTES
+                        name for name in output.recommended_agents[:20] if name in SPECIALISTS
                     ],
-                    "unknown_routes": sum(name not in ROUTES for name in output.recommended_agents),
+                    "unknown_routes": sum(
+                        name not in SPECIALISTS for name in output.recommended_agents
+                    ),
                 },
             )
             return

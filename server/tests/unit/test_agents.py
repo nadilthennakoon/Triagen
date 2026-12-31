@@ -10,7 +10,9 @@ import pytest
 from server.config import Settings
 from server.domains.agents.aggregator import AggregatorAgent
 from server.domains.agents.base import RawFinding, TriageOutput
-from server.domains.agents.runner import generate_embeddings, run_openai_agent
+from server.domains.agents.orchestrator import ReviewOrchestrator
+from server.domains.agents.routing import routing_policy
+from server.domains.agents.runner import AgentExecutionResult, generate_embeddings, run_openai_agent
 from server.domains.agents.security import SecurityAgent
 from server.domains.agents.style import StyleAgent
 from server.domains.agents.triage import TriageAgent
@@ -72,6 +74,70 @@ def test_triage_agent_prompt_and_parse() -> None:
     assert parsed.classification == "medium"
     assert parsed.risk_score == 7
     assert "security" in parsed.recommended_agents
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (["README.md"], ()),
+        (["package-lock.json"], ("security",)),
+        (["client/components/Card.tsx"], ("style", "test_coverage")),
+        (["client/api/auth.ts", "README.md"], ("security", "style", "test_coverage")),
+        (["tests/test_retry.py"], ("style", "test_coverage")),
+        (["docs/guide.md"] * 50 + ["app/permissions.py"], ("security", "style", "test_coverage")),
+    ],
+)
+def test_routing_uses_all_changed_files(files, expected) -> None:
+    context = _sample_pr_context()
+    context.files = [GitHubFileChange(filename=name, patch="+    assert allowed") for name in files]
+    context.changed_files_count = len(files)
+    assert routing_policy(context).required == expected
+    assert str(list(expected)) in TriageAgent().build_user_prompt(context)
+
+
+@pytest.mark.parametrize(
+    ("routes", "reason"),
+    [
+        ({"recommended_agents": ["style"]}, "missing_required_routes"),
+        ({"recommended_agents": ["tests", "test_coverage", "style"]}, "missing_required_routes"),
+        ({"recommended_agents": ["unknown", None]}, "invalid_recommendations"),
+        ({}, "missing_recommendations"),
+    ],
+)
+async def test_pipeline_protects_required_routes(monkeypatch, routes, reason) -> None:
+    async def complete(*, system_instruction, **kwargs):
+        data = routes if "Triage Agent" in system_instruction else {"summary": "", "findings": []}
+        return AgentExecutionResult(raw_text="", parsed_json=data)
+
+    monkeypatch.setattr("server.domains.agents.base.run_openai_agent", complete)
+    result = await ReviewOrchestrator().run_pipeline(_sample_pr_context(), rag_snippets=["rule"])
+    assert result.routing["dispatched_agents"] == [
+        "security",
+        "style",
+        "test_coverage",
+        "codebase_context",
+    ]
+    assert result.routing["fallback_reason"] == reason
+    assert result.triage.recommended_agents.count("test_coverage") <= 1
+    assert "security" in result.routing["added_agents"]
+    assert not result.aggregator_output.findings
+
+
+async def test_documentation_only_empty_route_list(monkeypatch) -> None:
+    context = _sample_pr_context()
+    context.files = [GitHubFileChange(filename="README.md")]
+    context.changed_files_count = 1
+    complete = AsyncMock(
+        side_effect=[
+            AgentExecutionResult(raw_text="", parsed_json={"recommended_agents": []}),
+            AgentExecutionResult(raw_text="", parsed_json={"summary": "Docs", "findings": []}),
+        ]
+    )
+    monkeypatch.setattr("server.domains.agents.base.run_openai_agent", complete)
+    result = await ReviewOrchestrator().run_pipeline(context)
+    assert result.routing["dispatched_agents"] == []
+    assert not result.routing["used_fallback"]
+    assert complete.await_count == 2
 
 
 def test_security_agent_prompt_and_parse() -> None:
