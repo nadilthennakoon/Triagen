@@ -19,7 +19,7 @@ from server.domains.github.comments import post_github_review
 from server.domains.github.schemas import GitHubFileChange, PRDiffContext
 from server.domains.reviews.models import Review, ReviewFinding
 from server.infrastructure import observability
-from server.infrastructure.observability import observe, score, update, use_client
+from server.infrastructure.observability import observe, update, use_client
 from server.infrastructure.pinecone import PineconeVectorStore
 
 SENTINEL = "synthetic-private-source-and-token-sentinel"
@@ -129,7 +129,6 @@ async def test_concurrent_reviews_export_nested_observations_without_content(
     client.flush()
     spans = exporter.get_finished_spans()
     assert SENTINEL not in str([(span.attributes, span.events, span.status) for span in spans])
-    assert SENTINEL not in str(scores.call_args_list)
     for run_id in ids:
         trace_id = int(client.create_trace_id(seed=run_id), 16)
         grouped = [span for span in spans if span.context.trace_id == trace_id]
@@ -156,16 +155,11 @@ async def test_concurrent_reviews_export_nested_observations_without_content(
         used = next(span for span in generations if agents[span.parent.span_id].name == "triage")
         assert used.attributes["langfuse.observation.model.name"] == "gpt-4o-mini-2024-07-18"
         assert "cached_tokens" in str(used.attributes)
-    assert (
-        len(
-            [
-                call
-                for call in scores.call_args_list
-                if call.kwargs["name"] == "finding_anchors_valid"
-            ]
-        )
-        == 2
-    )
+        aggregator = next(span for span in agents.values() if span.name == "aggregator")
+        output = json.loads(aggregator.attributes["langfuse.observation.output"])
+        assert output["findings_count"] == 1
+        assert output["anchor_counts"] == {"valid": 1, "invalid": 0, "unverifiable": 0}
+    scores.assert_not_called()
 
 
 def test_disabled_missing_configuration_and_failed_initialization(
@@ -200,7 +194,6 @@ def test_update_and_export_failure_do_not_change_result(
     with use_client(client), observe("pr-review", review_id=str(uuid4())) as span:
         monkeypatch.setattr(span, "update", Mock(side_effect=ValueError(SENTINEL)))
         update(span, output={"status": "completed"})
-        score(span, "review_completed", True, trace_level=True)
     client.flush()
     send.assert_called_once()
 
@@ -225,7 +218,7 @@ async def test_pinecone_trace_distinguishes_unavailable_failed_and_empty(tracing
     assert SENTINEL not in str([span.attributes for span in retrievals])
 
 
-async def test_malformed_model_response_scores_failed_output(
+async def test_malformed_model_response_records_error(
     tracing,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -246,10 +239,10 @@ async def test_malformed_model_response_scores_failed_output(
         observe("pr-review", review_id=str(uuid4())),
     ):
         await ReviewOrchestrator().run_pipeline(_context())
-    scores.assert_called_once()
-    assert scores.call_args.kwargs["name"] == "agent_output_valid"
-    assert scores.call_args.kwargs["value"] == 0.0
+    scores.assert_not_called()
     client.flush()
+    triage = next(span for span in exporter.get_finished_spans() if span.name == "triage")
+    assert triage.attributes["langfuse.observation.level"] == "ERROR"
     assert SENTINEL not in str(
         [(span.attributes, span.events) for span in exporter.get_finished_spans()]
     )

@@ -144,7 +144,12 @@ async def test_claimed_review_is_traced_once(claimed_review: SimpleNamespace) ->
     root = review.client.start_as_current_observation.call_args_list[0].kwargs
     assert root["trace_context"] == {"trace_id": "a" * 32}
     assert root["input"]["review_id"] == review.run_id
-    assert review.client.create_score.call_args.kwargs["value"] == 1.0
+    review.client.create_score.assert_not_called()
+    observation = review.client.start_as_current_observation.return_value.__enter__.return_value
+    assert any(
+        call.kwargs.get("output", {}).get("status") == "completed"
+        for call in observation.update.call_args_list
+    )
     assert review.progress.call_args_list[-1].args[1] == "review.completed"
 
     review.session.scalar.return_value = review.run_id
@@ -157,14 +162,19 @@ async def test_claimed_review_is_traced_once(claimed_review: SimpleNamespace) ->
     assert review.engine.dispose.await_count == 2
 
 
-async def test_posting_failure_records_terminal_score(claimed_review: SimpleNamespace) -> None:
+async def test_posting_failure_records_trace_status(claimed_review: SimpleNamespace) -> None:
     review = claimed_review
     review.post.side_effect = ConnectionError("synthetic secret in provider message")
     with pytest.raises(ConnectionError):
         await review_tasks._execute_pr_review(review.event.id, review.run_id, trigger="webhook")
     assert review.event.processing_status == "failed"
     review.session.rollback.assert_awaited_once()
-    assert review.client.create_score.call_args.kwargs["value"] == 0.0
+    review.client.create_score.assert_not_called()
+    observation = review.client.start_as_current_observation.return_value.__enter__.return_value
+    assert any(
+        call.kwargs.get("output", {}).get("status") == "failed"
+        for call in observation.update.call_args_list
+    )
     assert review.review_repo.update_review.call_args.kwargs["error_message"] == "ConnectionError"
     assert review.progress.call_args_list[-1].args[1] == "review.failed"
 

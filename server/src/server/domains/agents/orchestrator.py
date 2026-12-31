@@ -5,10 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable, Coroutine, Sequence
-from json import JSONDecodeError
 from typing import Any
-
-from pydantic import ValidationError
 
 from server.config import Settings, get_settings
 from server.domains.agents.aggregator import AggregatorAgent
@@ -20,28 +17,57 @@ from server.domains.agents.base import (
     TriageOutput,
 )
 from server.domains.agents.codebase_context import CodebaseContextAgent
-from server.domains.agents.evaluation import (
-    CLASSIFICATIONS,
-    ROUTES,
-    SEVERITIES,
-    SPECIALISTS,
-    agent_output_valid,
-    finding_anchor_counts,
-    triage_route_valid,
-)
 from server.domains.agents.runner import AgentExecutionResult
 from server.domains.agents.security import SecurityAgent
 from server.domains.agents.style import StyleAgent
 from server.domains.agents.test_coverage import TestCoverageAgent
 from server.domains.agents.triage import TriageAgent
+from server.domains.github.diff import range_on_right_side, right_side_lines
 from server.domains.github.schemas import PRDiffContext
 from server.domains.memory.schemas import MemoryContextBundle
 from server.infrastructure import get_logger
-from server.infrastructure.observability import observe, score, tracing_active, update
+from server.infrastructure.observability import observe, tracing_active, update
 
 logger = get_logger(__name__)
 
 ProgressCallback = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
+
+
+CLASSIFICATIONS = frozenset({"small", "medium", "large", "critical"})
+SEVERITIES = frozenset({"critical", "warning", "suggestion", "info"})
+SPECIALISTS = frozenset({"security", "style", "test_coverage", "codebase_context"})
+ROUTES = SPECIALISTS | {"tests"}
+
+
+def _finding_anchor_counts(
+    findings: Sequence[RawFinding], context: PRDiffContext
+) -> dict[str, int]:
+    files = {file.filename: file for file in context.files}
+    patches: dict[str, tuple[set[int], bool]] = {}
+    counts = {"valid": 0, "invalid": 0, "unverifiable": 0}
+    for finding in findings:
+        start = finding.start_line
+        end = finding.end_line
+        if start is None and end is None:
+            continue
+        path = finding.file_path
+        if (
+            path is None
+            or path not in files
+            or start is None
+            or start < 1
+            or (end is not None and end < start)
+        ):
+            counts["invalid"] += 1
+            continue
+        if path not in patches:
+            patches[path] = right_side_lines(files[path])
+        lines, complete = patches[path]
+        if range_on_right_side(lines, start, end if end is not None else start):
+            counts["valid"] += 1
+        else:
+            counts["invalid" if complete else "unverifiable"] += 1
+    return counts
 
 
 def _finding_summary(
@@ -318,24 +344,18 @@ class ReviewOrchestrator:
             }
 
         with observe(agent.name, "agent", input=trace_input) as observation:
-            try:
-                output, execution = await agent.run(context, **kwargs)
-            except (JSONDecodeError, ValidationError):
-                score(observation, "agent_output_valid", False)
-                raise
+            output, execution = await agent.run(context, **kwargs)
             if observation is not None:
-                self._record_agent_evaluation(observation, output, context)
+                self._record_agent_output(observation, output, context)
             return output, execution
 
     @staticmethod
-    def _record_agent_evaluation(
+    def _record_agent_output(
         observation: Any,
         output: TriageOutput | AgentFindingList | AggregatorOutput,
         context: PRDiffContext,
     ) -> None:
-        score(observation, "agent_output_valid", agent_output_valid(output))
         if isinstance(output, TriageOutput):
-            score(observation, "triage_route_valid", triage_route_valid(output))
             update(
                 observation,
                 output={
@@ -356,11 +376,7 @@ class ReviewOrchestrator:
             "findings_count": len(output.findings),
         }
         if isinstance(output, AggregatorOutput):
-            anchors = finding_anchor_counts(output.findings, context)
-            if anchors["invalid"]:
-                score(observation, "finding_anchors_valid", False)
-            elif anchors["valid"] and not anchors["unverifiable"]:
-                score(observation, "finding_anchors_valid", True)
+            anchors = _finding_anchor_counts(output.findings, context)
             distinct_findings = {finding.model_dump_json() for finding in output.findings}
             trace_output.update(
                 summary_present=bool(output.summary.strip()),
