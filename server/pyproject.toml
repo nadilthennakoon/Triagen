@@ -1,7 +1,7 @@
 [project]
-name = "pullsense-server"
+name = "triagen-server"
 version = "0.1.0"
-description = "PullSense AI-powered PR Review Platform — Backend API"
+description = "Triagen AI-powered PR Review Platform — Backend API"
 readme = "README.md"
 authors = [
     { name = "Nadil-Dulnidu", email = "nzinlud963@gmail.com" },

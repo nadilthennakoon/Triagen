@@ -1,6 +1,6 @@
-# PullSense Server
+# Triagen Server
 
-Backend API and worker service for PullSense AI-powered PR Review Platform.
+Backend API and worker service for Triagen AI-powered PR Review Platform.
 
 ## Agent routing and evaluation
 

@@ -2354,73 +2354,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pullsense-server"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "alembic" },
-    { name = "asyncpg" },
-    { name = "celery", extra = ["redis"] },
-    { name = "fastapi", extra = ["standard"] },
-    { name = "httpx" },
-    { name = "langfuse" },
-    { name = "openai" },
-    { name = "pinecone" },
-    { name = "pydantic-settings" },
-    { name = "pyjwt", extra = ["crypto"] },
-    { name = "python-multipart" },
-    { name = "redis", extra = ["hiredis"] },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "structlog" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-]
-evals = [
-    { name = "deepeval" },
-    { name = "portalocker", extra = ["win32"], marker = "sys_platform == 'win32'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "alembic", specifier = ">=1.15.0" },
-    { name = "asyncpg", specifier = ">=0.30.0" },
-    { name = "celery", extras = ["redis"], specifier = ">=5.5.0" },
-    { name = "fastapi", extras = ["standard"], specifier = ">=0.115.0" },
-    { name = "httpx", specifier = ">=0.28.0" },
-    { name = "langfuse", specifier = "==5.3.0" },
-    { name = "openai", specifier = ">=1.60.0" },
-    { name = "pinecone", specifier = ">=5.0.0" },
-    { name = "pydantic-settings", specifier = ">=2.8.0" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10.0" },
-    { name = "python-multipart", specifier = ">=0.0.20" },
-    { name = "redis", extras = ["hiredis"], specifier = ">=6.0.0" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.40" },
-    { name = "structlog", specifier = ">=25.1.0" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "mypy", specifier = ">=1.15.0" },
-    { name = "pytest", specifier = ">=8.3.0" },
-    { name = "pytest-asyncio", specifier = ">=1.0.0" },
-    { name = "pytest-cov", specifier = ">=6.0.0" },
-    { name = "ruff", specifier = ">=0.11.0" },
-]
-evals = [
-    { name = "deepeval", specifier = "==4.3.7" },
-    { name = "portalocker", extras = ["win32"], marker = "sys_platform == 'win32'", specifier = ">=4.5.0" },
-]
-
-[[package]]
 name = "pycparser"
 version = "3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3039,6 +2972,73 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/68/5d/76f17d96e65e5f163a14e16be5e52e6b86aab549c9fd36a016e731256081/tqdm-4.70.2.tar.gz", hash = "sha256:ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c", size = 167685, upload-time = "2026-12-15T20:49:40.688Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl", hash = "sha256:5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e", size = 80326, upload-time = "2026-12-15T20:49:39.306Z" },
+]
+
+[[package]]
+name = "triagen-server"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "alembic" },
+    { name = "asyncpg" },
+    { name = "celery", extra = ["redis"] },
+    { name = "fastapi", extra = ["standard"] },
+    { name = "httpx" },
+    { name = "langfuse" },
+    { name = "openai" },
+    { name = "pinecone" },
+    { name = "pydantic-settings" },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "python-multipart" },
+    { name = "redis", extra = ["hiredis"] },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "structlog" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+]
+evals = [
+    { name = "deepeval" },
+    { name = "portalocker", extra = ["win32"], marker = "sys_platform == 'win32'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.15.0" },
+    { name = "asyncpg", specifier = ">=0.30.0" },
+    { name = "celery", extras = ["redis"], specifier = ">=5.5.0" },
+    { name = "fastapi", extras = ["standard"], specifier = ">=0.115.0" },
+    { name = "httpx", specifier = ">=0.28.0" },
+    { name = "langfuse", specifier = "==5.3.0" },
+    { name = "openai", specifier = ">=1.60.0" },
+    { name = "pinecone", specifier = ">=5.0.0" },
+    { name = "pydantic-settings", specifier = ">=2.8.0" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10.0" },
+    { name = "python-multipart", specifier = ">=0.0.20" },
+    { name = "redis", extras = ["hiredis"], specifier = ">=6.0.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.40" },
+    { name = "structlog", specifier = ">=25.1.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.15.0" },
+    { name = "pytest", specifier = ">=8.3.0" },
+    { name = "pytest-asyncio", specifier = ">=1.0.0" },
+    { name = "pytest-cov", specifier = ">=6.0.0" },
+    { name = "ruff", specifier = ">=0.11.0" },
+]
+evals = [
+    { name = "deepeval", specifier = "==4.3.7" },
+    { name = "portalocker", extras = ["win32"], marker = "sys_platform == 'win32'", specifier = ">=4.5.0" },
 ]
 
 [[package]]

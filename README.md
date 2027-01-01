@@ -1,39 +1,35 @@
 # Triagen
 
-**Autonomous AI-Powered Pull Request Reviews & Triage**
+**Autonomous Multi-Agent AI Code Review & Pull Request Triage Platform**
 
-Triagen is a multi-tenant GitHub Pull Request review platform that automates first-pass code reviews using a specialized multi-agent AI pipeline powered by **OpenAI** (`gpt-4o-mini` / `gpt-4o`). It combines fast parallel code analysis, on-demand codebase RAG via Pinecone (`text-embedding-3-small`), persistent organization/repository/developer memory, and real-time progress streaming to deliver actionable inline review comments directly on GitHub.
+Triagen automates first-pass GitHub Pull Request reviews using an asynchronous multi-agent AI pipeline powered by **OpenAI** (`gpt-4o-mini` and `gpt-4o`). Built as a multi-tenant SaaS platform with **FastAPI**, **Next.js**, **Celery**, **PostgreSQL**, **Redis**, and **Pinecone**, it combines parallel specialist code analysis, on-demand codebase RAG, persistent team memory, and real-time Server-Sent Events (SSE) to deliver actionable inline review comments directly on GitHub.
 
 ---
 
-## Table of Contents
+## Why Triagen
 
-- [How It Works](#how-it-works)
-- [System Architecture](#system-architecture)
-- [Multi-Agent Review Pipeline](#multi-agent-review-pipeline)
-- [Codebase Context (RAG) & Memory](#codebase-context-rag--memory)
-- [Key Capabilities](#key-capabilities)
-- [Tech Stack](#tech-stack)
-- [Repository Structure](#repository-structure)
-- [Getting Started](#getting-started)
-- [API Overview](#api-overview)
-- [DeepEval Results](#deepeval-results)
-- [Langfuse Tracing](#langfuse-tracing)
-- [Development Roadmap](#development-roadmap)
-- [License](#license)
+Manual first-pass code reviews slow down engineering velocity and pull senior engineers into repetitive checks for missing tests, security oversights, and style drift. Triagen offloads initial triage and inspection to specialized AI agents that understand repository conventions—flagging concrete issues early so human reviewers can focus on architecture and business logic.
+
+### Engineering Highlights
+
+- **Asynchronous Multi-Agent Pipeline**: Decouples GitHub webhook ingestion (`202 Accepted` response) from Celery worker execution, running **Security**, **Style**, and **Test Coverage** agents concurrently before synthesizing results with an **Aggregator** agent.
+- **On-Demand Codebase RAG**: Indexes changed files alongside import targets, sibling modules, and related tests into **Pinecone Serverless** (`text-embedding-3-small`) under isolated `{org_id}/{repo_id}` namespaces—avoiding stale full-repo vector syncs.
+- **Multi-Tier Team Memory**: Combines short-lived Redis session state with persistent PostgreSQL memory across **Organization**, **Repository**, and **Developer** scopes so reviews enforce actual team conventions.
+- **Evaluated with DeepEval**: Measured across a 40-PR synthetic benchmark and 22 standalone tests, improving required specialist routing from **32.5% to 100%** and final-review recall from **41.9% to 90.3%**.
+- **Production-Ready Multi-Tenancy & Resilience**: Enforces strict `organization_id` isolation, Clerk RBAC, webhook signature verification (`HMAC-SHA256` / Svix) with delivery deduplication, Redis token-bucket rate limiting, GitHub API circuit breaking, and Terraform-managed GCP deployment.
 
 ---
 
 ## How It Works
 
-When a developer opens or updates a Pull Request on GitHub, Triagen runs an automated end-to-end review pipeline without blocking the webhook response:
+When a developer opens or updates a Pull Request on GitHub, Triagen executes an end-to-end automated review pipeline without blocking GitHub webhooks:
 
-1. **Webhook Ingestion** — GitHub sends a `pull_request` event to the FastAPI backend, which validates the `HMAC-SHA256` signature, stores the raw audit event in PostgreSQL, enqueues a Celery task, and returns `202 Accepted` in under 100ms.
-2. **Triage & Agent Routing** — A Celery worker fetches the PR diff and repository configuration. Triage recommends specialists, and the orchestrator checks the full changed-file list for required reviews.
-3. **Parallel Specialist Review** — Enabled specialist agents (**Security**, **Style**, **Test Coverage**) inspect the diff concurrently.
-4. **Context Enrichment (RAG & Memory)** — The **Codebase Context Agent** indexes changed and related files on-demand into Pinecone and queries team/repo conventions so findings match your actual codebase.
-5. **Synthesis & Posting** — The **Aggregator Agent** de-duplicates, prioritizes, and formats findings into a structured summary plus inline line-by-line comments posted back to the GitHub PR.
-6. **Live Dashboard Updates** — Progress events flow over Redis Pub/Sub and Server-Sent Events (SSE) to the Next.js dashboard in real time.
+1. **Webhook Ingestion** — GitHub sends a `pull_request` event to the FastAPI backend, which verifies the `HMAC-SHA256` signature, records the audit event in PostgreSQL, enqueues a Celery job, and responds with `202 Accepted`.
+2. **Triage & Deterministic Routing** — A Celery worker fetches the PR diff and repository settings. The **Triage Agent** classifies PR scope and recommends specialists, while the orchestrator enforces required domain rules across the full changed-file list.
+3. **Parallel Specialist Review** — Enabled specialists (**Security**, **Style**, **Test Coverage**) inspect the patch concurrently.
+4. **Context Enrichment (RAG & Memory)** — The **Codebase Context Agent** embeds changed and related files into Pinecone on demand and applies organization, repository, and developer memories.
+5. **Synthesis & Inline GitHub Review** — The **Aggregator Agent** validates specialist findings against PR intent and patch excerpts, deduplicates overlaps, prioritizes by severity, and posts a structured summary with inline line-level comments to GitHub.
+6. **Real-Time Progress Streaming** — Execution milestones flow through Redis Pub/Sub and SSE to update the Next.js dashboard live.
 
 <p align="center">
   <img src="assets/images/high-level-workflow-diagram.png" alt="Triagen High-Level Workflow" width="420" />
@@ -47,62 +43,74 @@ When a developer opens or updates a Pull Request on GitHub, Triagen runs an auto
   <img src="assets/images/arctecture-overview-diagram.png" alt="Triagen Architecture Overview" width="760" />
 </p>
 
-Triagen is structured as a monorepo deployed to **Google Cloud Run** (with **Docker Compose** for local development):
+Triagen is organized as a monorepo designed for **Google Cloud Run** in production and **Docker Compose** locally:
 
-- **Frontend (`client/`)**: Next.js App Router (Server Components by default), Clerk authentication, Tailwind CSS v4, shadcn/ui, TanStack Query, and Zustand.
-- **Backend API (`server/`)**: Domain-driven FastAPI service exposing versioned `/api/v1/` REST routes, SSE review progress streams, Clerk JWT verification, and GitHub/Clerk webhook endpoints.
-- **Async Workers (`server/`)**: Celery workers backed by Redis queues (`reviews`, `reviews-priority`, `indexing`, `sync`, `cleanup`) executing the OpenAI multi-agent pipeline with exponential backoff retries and a dead-letter queue (DLQ).
+- **Frontend (`client/`)**: Next.js 16 (App Router, React 19, TypeScript), Clerk authentication, Tailwind CSS v4, shadcn/ui, TanStack Query, and Zustand.
+- **Backend API (`server/`)**: Domain-driven FastAPI service exposing versioned `/api/v1/` REST routes, SSE review streams, Clerk JWT verification, and GitHub/Clerk webhook handlers.
+- **Background Workers (`server/`)**: Celery 5 workers backed by Redis queues (`default`, `reviews`, `sync`) running the multi-agent pipeline with automatic retries and failure handling.
 - **Data & Vector Layer**:
-  - **PostgreSQL 16** (Docker `postgres` locally / Cloud SQL in GCP) via async SQLAlchemy 2.0 & Alembic for multi-tenant data, reviews, findings, telemetry, and persistent memories.
-  - **Redis 7** (Memorystore) for Celery brokering, caching, Pub/Sub streaming, temporary session memory, and per-org rate limiting.
-  - **Pinecone Serverless** for on-demand per-repository code embeddings (`text-embedding-3-small`).
-- **Infrastructure (`infrastructure/`)**: Terraform modules for GCP Cloud Run, Cloud SQL, Memorystore, Secret Manager, Artifact Registry, VPC Connector, and IAM.
+  - **PostgreSQL 16** (async SQLAlchemy 2.0 + Alembic) for multi-tenant organizations, repositories, PR reviews, findings, agent telemetry, and persistent team memory.
+  - **Redis 7** for Celery brokering, Pub/Sub event streaming, temporary review state, and per-organization rate limiting.
+  - **Pinecone Serverless** for scoped, on-demand repository embeddings (`text-embedding-3-small`).
+- **Infrastructure (`infrastructure/`)**: Terraform modules and environment configurations for GCP Cloud Run, Cloud SQL, Memorystore, Secret Manager, Artifact Registry, VPC Connector, and IAM.
 
 ---
 
 ## Multi-Agent Review Pipeline
 
-Triage sees a sample of the diff and a summary of the full file list. The orchestrator adds any required specialists that Triage omitted. For example, a backend authorization change requires Security, Style and Test Coverage even when Triage recommends Style alone.
+Triage inspects a diff sample and full changed-file summary to recommend specialists, while the orchestrator guarantees required coverage (for example, backend authorization changes always trigger Security, Style, and Test Coverage even if Triage selects fewer).
 
-| Agent | Model | Role |
+| Agent | Model | Responsibility |
 |---|---|---|
-| **Triage Agent** | `gpt-4o-mini` | Classifies PR size and risk and recommends specialists based on the changed files and PR intent. |
-| **Security Agent** | `gpt-4o-mini` | Scans for OWASP Top 10 patterns, injection risks, exposed secrets, and risky dependency changes. |
-| **Style Agent** | `gpt-4o-mini` | Checks changed behavior and maintainability against the stated requirements and identifies concrete consequences. |
-| **Test Coverage Agent** | `gpt-4o-mini` | Compares the stated behavior with changed tests and identifies missing assertions and untested paths. |
-| **Codebase Context Agent** | `gpt-4o-mini` | Embeds changed & related files into Pinecone and enriches findings using repository, organization, and developer memory. |
-| **Aggregator Agent** | `gpt-4o` | Checks specialist findings against PR intent and relevant patch excerpts, merges duplicates, and prioritizes the final review. |
+| **Triage Agent** | `gpt-4o-mini` | Classifies PR size and risk and recommends specialist agents from changed files and PR intent. |
+| **Security Agent** | `gpt-4o-mini` | Identifies OWASP Top 10 risks, injection vectors, exposed secrets, auth gaps, and risky dependency updates. |
+| **Style Agent** | `gpt-4o-mini` | Evaluates changed behavior, clarity, and maintainability against stated PR goals with concrete impact. |
+| **Test Coverage Agent** | `gpt-4o-mini` | Compares changed behavior against test updates to surface missing assertions and untested edge cases. |
+| **Codebase Context Agent** | `gpt-4o-mini` | Embeds relevant files into Pinecone on demand and enforces repository, organization, and developer conventions. |
+| **Aggregator Agent** | `gpt-4o` | Verifies findings against PR intent and patch hunks, removes duplicates, and formats the final review. |
 
-> **Extensible by design**: New agents only require a class implementing the base agent interface, a markdown prompt in `domains/agents/prompts/`, and registration in `AGENT_CONFIGS`. Extensibility hooks are also reserved for future **Duplication Detection** and **Architecture Consistency** agents.
+> **Extensible Architecture**: Agents implement a shared base interface with Markdown prompts under `server/src/server/domains/agents/prompts/` and centralized registration, making it straightforward to introduce additional specialists.
 
 ---
 
 ## Codebase Context (RAG) & Memory
 
 ### On-Demand Per-PR RAG
-Instead of continuously indexing entire repositories, Triagen indexes only what is relevant when a PR is opened:
-- Fetches changed files alongside import targets, directory siblings, related test files, and package configs.
-- Chunks code by function/class, embeds with `text-embedding-3-small`, and upserts to Pinecone under isolated `{org_id}/{repo_id}` namespaces.
-- Queries top-K semantic matches during review and optionally cleans up PR-scoped vectors afterward.
+
+Rather than maintaining costly continuous embeddings for entire repositories, Triagen indexes context only when a PR is reviewed:
+
+- Collects changed files alongside import targets, directory siblings, related test files, and package configs.
+- Chunks code by function/class, generates embeddings with `text-embedding-3-small`, and upserts to Pinecone under isolated `{org_id}/{repo_id}` namespaces.
+- Retrieves top-K semantic matches during review and supports scoped cleanup afterward.
 
 ### Multi-Tier Memory
 
-| Memory Tier | Storage | Purpose | Example |
+| Tier | Storage | Purpose | Example |
 |---|---|---|---|
-| **Temporary** | Redis (1h TTL) | Intermediate agent outputs per review session | Triage classification & partial findings |
-| **Developer** | PostgreSQL (`developer_memories`) | Individual preferences & recurring feedback | *"Prefers functional style"* |
-| **Repository** | PostgreSQL (`repo_memories`) | Repo architecture, conventions, and tech debt | *"Uses hexagonal architecture; auth lives in `/src/auth/`"* |
-| **Organization** | PostgreSQL (`org_memories`) | Org-wide engineering policies & compliance | *"All public APIs must include OpenAPI docs"* |
+| **Temporary** | Redis (TTL) | Intermediate state shared within an active review session | Triage classification & partial findings |
+| **Developer** | PostgreSQL (`developer_memories`) | Individual coding preferences and recurring feedback | *"Prefers functional style"* |
+| **Repository** | PostgreSQL (`repo_memories`) | Repo-specific architecture, conventions, and known tech debt | *"Hexagonal layout; auth lives in `/src/auth/`"* |
+| **Organization** | PostgreSQL (`org_memories`) | Organization-wide engineering standards and compliance rules | *"All public endpoints require OpenAPI schemas"* |
 
 ---
 
-## Key Capabilities
+## Evaluation Benchmarks (DeepEval)
 
-- **Inline GitHub PR Reviews**: Posts non-blocking (`COMMENT`) reviews with line-level annotations and severity-grouped summaries.
-- **Multi-Tenant Isolation**: Strict `organization_id` row-level scoping across database tables, Pinecone namespaces, and API queries.
-- **Resilient Execution**: Redis token-bucket rate limiting (default 100 reviews/hr per org), circuit breaker for GitHub API calls, idempotent webhook deduplication via `delivery_id`, and DLQ handling.
-- **Role-Based Access Control**: Clerk organization roles (`admin`, `member`) paired with repository-level permissions.
-- **Observability**: Structured JSON logs (`structlog`) with PII scrubbing, per-agent token/latency telemetry (`review_agent_runs`), and health/readiness probes (`/health`, `/ready`).
+Triagen's review pipeline is benchmarked with a dedicated [DeepEval suite](server/tests/evals/README.md) using the [reviewed dataset](server/tests/evals/.dataset.json) covering **40 full synthetic PR reviews** and **22 standalone agent tests** (`gpt-4o-mini` for Triage/specialists, `gpt-4o` for Aggregator, and `gpt-5.4-mini-2026-03-17` as judge).
+
+| Metric | Baseline | Current Candidate | Delta |
+|---|---:|---:|---:|
+| Required routes recommended by Triage | 39/120 (32.5%) | 120/120 (100%) | +67.5 pp |
+| Required routes dispatched | 58/120 (48.3%) | 120/120 (100%) | +51.7 pp |
+| Extra unnecessary specialist calls | 0 | 0 | 0 |
+| Final-review recall | 26/62 (41.9%) | 56/62 (90.3%) | +48.4 pp |
+| Unsupported findings share | 33/63 (52.4%) | 30/104 (28.8%) | −23.5 pp |
+| Clean PRs flagged | 6/6 | 5/6 | −1 PR |
+| Mean actionability (non-empty reviews) | 0.52 (40 PRs) | 0.52 (39 PRs) | 0.00 |
+| Expected issues retained by standalone Aggregator | 24/24 | 24/24 | 0 |
+
+- **Routing & Recall Gains**: On multi-concern PRs such as `owner-a`, the baseline dispatched only Style and missed both an authorization check and missing tests; the updated pipeline dispatched Security, Style, and Test Coverage and caught both.
+- **Methodology & Transparency**: Baseline recorded commit `d04e453` and candidate 3 recorded `66416d8`. After invalid judge verdicts, baseline recovered six scores via exact reference matching and two by manual review, while candidate 3 recovered three scores via manual review of saved outputs. A separate [24-PR holdout set](server/tests/evals/holdout.json) is reserved for future validation, and reducing unsupported comments below 20% and clean-PR false positives remain active optimization targets.
 
 ---
 
@@ -110,13 +118,13 @@ Instead of continuously indexing entire repositories, Triagen indexes only what 
 
 | Layer | Technologies |
 |---|---|
-| **Frontend** | Next.js (App Router, RSC), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, TanStack Query, Zustand, Clerk |
+| **Frontend** | Next.js 16 (App Router, RSC), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, TanStack Query, Zustand, Clerk |
 | **Backend** | Python 3.13+, FastAPI, Pydantic Settings, SQLAlchemy 2.0 (async), Alembic, `uv`, `structlog` |
-| **AI & RAG** | OpenAI (`gpt-4o-mini`, `gpt-4o`, `text-embedding-3-small`), Pinecone Serverless |
-| **Workers & Cache** | Celery 5, Redis 7 |
+| **AI & Retrieval** | OpenAI (`gpt-4o-mini`, `gpt-4o`, `text-embedding-3-small`), Pinecone Serverless |
+| **Async & Caching** | Celery 5, Redis 7 |
 | **Database** | PostgreSQL 16 (`asyncpg`) |
 | **Testing & Quality** | `pytest`, DeepEval, `ruff`, `mypy`, ESLint, Playwright |
-| **Infra & CI/CD** | Docker, Docker Compose, Terraform, Google Cloud Platform (Cloud Run, Cloud SQL, Memorystore, Secret Manager), GitHub Actions |
+| **Infrastructure & CI/CD** | Docker, Docker Compose, Terraform, Google Cloud Platform (Cloud Run, Cloud SQL, Memorystore, Secret Manager), GitHub Actions |
 
 ---
 
@@ -124,23 +132,22 @@ Instead of continuously indexing entire repositories, Triagen indexes only what 
 
 ```text
 Triagen/
-├── client/                     # Next.js frontend (App Router, dashboard, Playwright E2E)
-├── server/                     # FastAPI backend, Celery workers, ADK agents, Alembic migrations
+├── client/                     # Next.js 16 frontend (App Router, dashboard, Playwright E2E)
+├── server/                     # FastAPI backend, Celery workers, AI agents, Alembic migrations
 │   ├── src/server/
-│   │   ├── domains/            # auth, webhooks, repositories, reviews, agents, memory, analytics, github
-│   │   ├── infrastructure/     # database, redis, pinecone, celery_app, sse, rate_limiter, logging
-│   │   └── workers/            # Celery task definitions
+│   │   ├── domains/            # agents, analytics, auth, github, memory, repositories, reviews, webhooks
+│   │   ├── infrastructure/     # database, redis, pinecone, celery_app, sse, rate_limiter, circuit_breaker
+│   │   └── workers/            # Celery task definitions (review, sync, indexing)
 │   ├── migrations/             # Alembic database migrations
-│   └── tests/                  # Unit, integration and DeepEval tests
+│   └── tests/                  # Unit, integration, and DeepEval evaluation suites
 ├── infrastructure/
 │   └── terraform/              # GCP modules & staging/production environments
-├── scripts/                    # Setup, OpenAPI client generation, and DB seed scripts
 ├── assets/
 │   ├── docs/implementation_plan.md
 │   └── images/                 # Architecture & workflow diagrams
 ├── .github/workflows/          # CI and deployment workflows
-├── docker-compose.yml          # Local stack (Redis, API, Celery Worker, Next.js Client)
-├── Makefile                    # Common dev, lint, test, migration, and Terraform commands
+├── docker-compose.yml          # Local stack (PostgreSQL, Redis, API, Celery Worker, Client)
+├── Makefile                    # Unified dev, lint, test, migration, and Terraform commands
 └── LICENSE                     # MIT License
 ```
 
@@ -152,8 +159,8 @@ Triagen/
 
 - **Python 3.13+** and [`uv`](https://docs.astral.sh/uv/)
 - **Node.js 20+** and `npm`
-- **Docker & Docker Compose** (runs **PostgreSQL 16** and **Redis 7** locally — no manual DB install required)
-- Accounts/keys for **Clerk**, a **GitHub App**, **OpenAI**, and **Pinecone**
+- **Docker & Docker Compose** (provisions PostgreSQL 16 and Redis 7 automatically)
+- Credentials for **Clerk**, a **GitHub App**, **OpenAI**, and **Pinecone**
 
 ### 1. Clone & Install Dependencies
 
@@ -165,13 +172,13 @@ make install
 
 ### 2. Configure Environment Variables
 
-Copy the backend example file and fill in your credentials:
+Copy the backend environment template and populate your API keys:
 
 ```bash
 cp server/.env.example server/.env
 ```
 
-Create `client/.env.local` with your Clerk and API settings:
+Create `client/.env.local` for the frontend:
 
 ```bash
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
@@ -181,136 +188,53 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 CLERK_SECRET_KEY=sk_test_...
 ```
 
-> Refer to [`server/.env.example`](server/.env.example) and [Section 13 of the Implementation Plan](assets/docs/implementation_plan.md#13-configuration-environment-variables) for the full list of variables.
+> See [`server/.env.example`](server/.env.example) and [Section 13 of the Implementation Plan](assets/docs/implementation_plan.md#13-configuration-environment-variables) for full environment documentation.
 
-### 3. Run Database Migrations
+### 3. Run Migrations & Start the Stack
 
 ```bash
 make db-migrate
-```
-
-### 4. Start the Stack
-
-**Option A — Docker Compose (recommended):**
-
-```bash
 make dev
 ```
 
-**Option B — Run services individually:**
+Or run services individually across terminals (`make dev-server`, `make dev-worker`, `make dev-client`), and optionally seed sample reviews with `make seed-demo`.
 
-```bash
-# Terminal 1: FastAPI backend (http://localhost:8000)
-make dev-server
-
-# Terminal 2: Celery worker
-make dev-worker
-
-# Terminal 3: Next.js frontend (http://localhost:3000)
-make dev-client
-```
-
-*(Optional)* Seed demo review data once the API is running:
-
-```bash
-make seed-demo
-```
-
-### Useful Development Commands
+### Common Commands
 
 | Command | Description |
 |---|---|
 | `make lint` | Run `ruff` (backend) and ESLint + `tsc --noEmit` (frontend) |
-| `make format` | Auto-fix and format backend Python code with `ruff` |
+| `make format` | Auto-fix and format Python code with `ruff` |
 | `make test` | Run backend `pytest` suite |
-| `make test-coverage` | Run backend tests with coverage report |
-| `make test-e2e` | Run Playwright E2E tests |
-| `make openapi-sync` | Regenerate TypeScript API client from OpenAPI schema |
+| `make test-coverage` | Run backend tests with coverage reporting |
+| `make test-e2e` | Run Playwright end-to-end tests |
 | `make tf-plan` / `make tf-apply` | Plan or apply GCP Terraform infrastructure |
 
 ---
 
 ## API Overview
 
-All application endpoints are versioned under `/api/v1/`:
+All application routes are versioned under `/api/v1/`:
 
 - **Users & Auth**: `/api/v1/users/me`, `/api/v1/users/me/organizations`
-- **Webhooks**: `POST /api/v1/webhooks/github` (HMAC-SHA256), `POST /api/v1/webhooks/clerk` (Svix)
-- **Organizations**: `/api/v1/organizations/:org_id`, members & settings
-- **Repositories**: `/api/v1/organizations/:org_id/repositories` and per-repo agent `/config`
+- **Webhooks**: `POST /api/v1/webhooks/github` (`HMAC-SHA256`), `POST /api/v1/webhooks/clerk` (Svix)
+- **Organizations & Repositories**: `/api/v1/organizations/:org_id`, repository management, and per-repo agent `/config`
 - **Pull Requests & Reviews**: `/pull-requests`, `/reviews/:review_id`, `/re-review`, and `/stream` (SSE)
-- **Memory**: Org, repository, and developer memory endpoints
-- **Analytics**: `/analytics/overview`, `/reviews`, `/agents`, `/developers`
-- **GitHub App**: `/api/v1/github/install-url`, `/repositories`, `/repositories/connect`
-- **Health**: `GET /health`, `GET /ready`
+- **Memory & Analytics**: Organization/repository/developer memory CRUD and `/analytics/overview`, `/reviews`, `/agents`, `/developers`
+- **GitHub App & Health**: `/api/v1/github/install-url`, `/repositories/connect`, `GET /health`, `GET /ready`
 
 ---
 
-## DeepEval Results
+## Roadmap
 
-On the same 40 synthetic PRs, Triage recommended **all 120 required routes** in candidate 3. Final reviews caught **30 more expected issues** and produced **three fewer unsupported findings** than baseline 1.
-
-| Measure | Baseline 1 | Candidate 3 | Change |
-|---|---:|---:|---:|
-| Required routes recommended by Triage | 39/120 (32.5%) | 120/120 (100%) | +67.5 percentage points |
-| Required routes dispatched | 58/120 (48.3%) | 120/120 (100%) | +51.7 percentage points |
-| Extra specialist calls | 0 | 0 | 0 |
-| Final-review recall | 26/62 (41.9%) | 56/62 (90.3%) | +48.4 percentage points |
-| Unsupported findings | 33/63 (52.4%) | 30/104 (28.8%) | −23.5 percentage points |
-| Clean PRs flagged | 6/6 | 5/6 | One fewer |
-| Mean actionability on nonempty reviews | 0.52 (40 PRs) | 0.52 (39 PRs) | Unchanged at two decimals |
-| Expected issues retained by the standalone Aggregator | 24/24 | 24/24 | 0 |
-
-On `owner-a`, baseline 1 ran only Style and missed both the ownership check and its tests. Candidate 3 ran Security, Style and Test Coverage and caught both issues.
-
-The unsupported share fell as total findings rose from 63 to 104. Candidate 3 still exceeded the targets of 20% unsupported findings, at most 12 unsupported comments and at most one clean PR flagged. All four partial patches drew comments.
-
-### Evaluation method
-
-Both runs used the [DeepEval suite](server/tests/evals/README.md) and [reviewed dataset](server/tests/evals/.dataset.json) for 40 full reviews and 22 standalone tests. Triage and the specialists used `gpt-4o-mini`, the Aggregator used `gpt-4o`, and the judge used `gpt-5.4-mini-2026-03-17`. Baseline 1 recorded commit `d04e453` and candidate 3 recorded `66416d8`. The separate [24-PR holdout](server/tests/evals/holdout.json) remains unrun.
-
-Both reports cover all 62 tests. After invalid judge verdicts, baseline 1 recovered six scores by exact reference matching and two by manual review. Candidate 3 recovered three scores by manual review of saved outputs. The suite uses zero thresholds, so the CLI pass rate measures completion.
-
----
-
-## Langfuse Tracing
-
-Triagen uses Langfuse to trace agent execution and model calls during pull request reviews.
-
-### How a Review Reaches Langfuse
-
-```mermaid
-flowchart LR
-    A[GitHub webhook] --> B[FastAPI]
-    B --> C[Redis-backed Celery queue]
-    C --> D[Worker starts the review trace]
-    D --> E[Fetch PR diff and PostgreSQL team memory]
-    E --> F[Triage and parallel specialist agents]
-    F --> G[Aggregate findings and check inline locations]
-    G --> H[Post GitHub review and save outcome]
-```
-
-Each review maps to a single Langfuse **trace**, where pipeline stages are **observations** and each LLM call is a **generation** capturing the model name, latency, and token usage. FastAPI and Celery share a run ID so webhook ingestion returns immediately while the worker records the full pipeline; automatic webhook redeliveries reuse that run ID, whereas intentional re-reviews receive a fresh ID.
-
-- **Privacy & Data Scope**: Local PR traces export IDs, counts, line coordinates, status, and usage while keeping prompts, model responses, and source code inside the review pipeline.
-- **Context Sources**: PR reviews read team memory from PostgreSQL; Pinecone spans appear whenever a vector lookup runs inside an active trace (see [`server/README.md`](server/README.md)).
-
-### Live Verification on AgroVision PR #5
-
-Using signed local webhook deliveries, the FastAPI API and Celery worker executed the full pipeline and posted reviews directly to the PR commit. The initial live trace recorded **19 observations**, **6 model calls**, and **14,077 tokens** ([Initial live trace](https://cloud.langfuse.com/project/cmxpdloi000q7ad0jldms8ihz/traces/1476e0f9e9bd8badf7ca2a15e03fc848)).
-
----
-
-## Development Roadmap
-
-1. **Phase 1 — Foundation**: Next.js + FastAPI + Docker Compose scaffolding, Alembic schema, Clerk auth sync, GitHub App installation, and CI pipeline.
-2. **Phase 2 — Core Review Pipeline**: GitHub webhook receiver, Celery workers, Triage/Security/Style/Aggregator agents, inline PR comments, and SSE progress.
-3. **Phase 3 — Full Multi-Agent Review**: Test Coverage Agent, parallel Celery `group()` execution, per-repo agent configuration, re-reviews, rate limiting, and circuit breaker.
-4. **Phase 4 — Intelligence (RAG & Memory)**: Pinecone on-demand indexing, Codebase Context Agent, and developer/repo/org memory management.
-5. **Phase 5 — Dashboard, Analytics & Production**: Analytics & usage insights, Terraform GCP deployment (staging & production), Playwright E2E tests, and monitoring/alerting.
+1. **Foundation** — Next.js + FastAPI + Docker Compose scaffolding, Alembic schema, Clerk auth sync, GitHub App integration, and CI pipeline.
+2. **Core Review Pipeline** — GitHub webhook ingestion, Celery workers, Triage/Security/Style/Aggregator agents, inline PR comments, and SSE streaming.
+3. **Parallel Multi-Agent Execution** — Test Coverage Agent, parallel Celery execution, per-repo agent configuration, re-reviews, rate limiting, and circuit breaking.
+4. **Codebase Intelligence (RAG & Memory)** — On-demand Pinecone indexing, Codebase Context Agent, and developer/repo/org memory management.
+5. **Analytics & Production Hardening** — Usage analytics, Terraform GCP staging/production environments, Playwright E2E coverage, and DeepEval quality tuning.
 
 ---
 
 ## License
 
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
