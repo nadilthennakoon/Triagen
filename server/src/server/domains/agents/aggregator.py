@@ -14,8 +14,29 @@ from server.domains.agents.base import (
     TriageOutput,
 )
 from server.domains.agents.runner import AgentExecutionResult
-from server.domains.github.diff import range_on_right_side, right_side_lines, right_side_source
+from server.domains.github.diff import (
+    numbered_patch,
+    range_on_right_side,
+    right_side_lines,
+    right_side_source,
+)
 from server.domains.github.schemas import PRDiffContext
+
+
+def _evidence_excerpt(rows: list[str], finding: RawFinding, limit: int) -> str:
+    """Keep the lines near a proposed location, including nearby removals and context."""
+    if not rows or limit <= 0:
+        return ""
+    if finding.start_line is None:
+        return "\n".join(rows)[:limit]
+    for index, row in enumerate(rows):
+        number = row.partition("|")[0].strip()
+        if number == str(finding.start_line):
+            # Keep the anchor even if a preceding line is unusually long.
+            before = "\n".join(rows[max(0, index - 3) : index])[-limit // 4 :]
+            after = "\n".join(rows[index : index + 6])
+            return (before + "\n" + after if before else after)[:limit]
+    return ""
 
 
 def _narrow_replacement_ranges(output: AggregatorOutput, context: PRDiffContext) -> None:
@@ -84,12 +105,12 @@ class AggregatorAgent(BaseAgent[AggregatorOutput]):
     ) -> str:
         agent_findings = agent_findings or {}
         referenced_paths = {f.file_path for findings in agent_findings.values() for f in findings}
-        commentable_lines = {
-            file.filename: right_side_lines(file)[0]
-            for file in context.files
-            if file.filename in referenced_paths
-        }
+        files = {file.filename: file for file in context.files if file.filename in referenced_paths}
+        commentable_lines = {name: right_side_lines(file)[0] for name, file in files.items()}
         findings_payload = {}
+        patches: dict[str, list[str]] = {}
+        remaining = 12000
+        needs_summary_context = False
         for agent_name, findings in agent_findings.items():
             candidates = []
             for finding in findings:
@@ -102,8 +123,32 @@ class AggregatorAgent(BaseAgent[AggregatorOutput]):
                     and end is not None
                     and range_on_right_side(lines, start, end)
                 )
-                candidates.append({**finding.model_dump(), "inline_location_verified": verified})
+                candidate = {**finding.model_dump(), "inline_location_verified": verified}
+                if verified and remaining and finding.file_path:
+                    if finding.file_path not in patches:
+                        patches[finding.file_path] = numbered_patch(
+                            files[finding.file_path]
+                        ).splitlines()
+                    excerpt = _evidence_excerpt(
+                        patches[finding.file_path], finding, min(remaining, 1500)
+                    )
+                    if excerpt:
+                        candidate["patch_excerpt"] = excerpt
+                        remaining -= len(excerpt)
+                if start is None and end is None:
+                    needs_summary_context = True
+                candidates.append(candidate)
             findings_payload[agent_name] = candidates
+
+        summary_context = {}
+        if needs_summary_context:
+            for file in context.files:
+                if remaining <= 0:
+                    break
+                if file.patch and (None in referenced_paths or file.filename in referenced_paths):
+                    excerpt = numbered_patch(file)[: min(remaining, 1200)]
+                    summary_context[file.filename] = excerpt
+                    remaining -= len(excerpt)
 
         if triage:
             triage_info = (
@@ -118,6 +163,13 @@ class AggregatorAgent(BaseAgent[AggregatorOutput]):
 Repository: {context.repo_full_name}
 Author: {context.author}
 Lines: +{context.additions} / -{context.deletions} in {context.changed_files_count} files
+
+## PR intent and changed files
+{context.description[:2000] or "No description supplied."}
+{json.dumps([file.filename for file in context.files[:100]])}
+
+## Patch context for summary findings
+{json.dumps(summary_context, ensure_ascii=False)}
 
 ## Triage Assessment
 {triage_info}
@@ -137,5 +189,8 @@ De-duplicate, prioritize, and produce the final synthesized review with executiv
         self, context: PRDiffContext, **kwargs: Any
     ) -> tuple[AggregatorOutput, AgentExecutionResult]:
         output, execution = await super().run(context, **kwargs)
+        if not any((kwargs.get("agent_findings") or {}).values()):
+            # A summary must never introduce findings when the specialists found nothing.
+            output.findings.clear()
         _narrow_replacement_ranges(output, context)
         return output, execution

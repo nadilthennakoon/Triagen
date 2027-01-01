@@ -1,7 +1,7 @@
 [project]
-name = "pullsense-server"
+name = "triagen-server"
 version = "0.1.0"
-description = "PullSense AI-powered PR Review Platform — Backend API"
+description = "Triagen AI-powered PR Review Platform — Backend API"
 readme = "README.md"
 authors = [
     { name = "Nadil-Dulnidu", email = "nzinlud963@gmail.com" },
@@ -52,6 +52,10 @@ dev = [
     "ruff>=0.11.0",
     "mypy>=1.15.0",
 ]
+evals = [
+    "deepeval==4.3.7",
+    "portalocker[win32]>=4.5.0 ; sys_platform == 'win32'",
+]
 
 
 [project.scripts]
@@ -88,6 +92,7 @@ ignore = ["S101", "S104", "B008", "RUF012", "RUF001"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106"]
+"tests/test_llm_models.py" = ["T201"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["server"]

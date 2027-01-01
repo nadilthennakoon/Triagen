@@ -8,6 +8,8 @@ Analyze the provided diff and file changes carefully for:
 5. **Insecure Dependencies & Cryptography**: Weak hashing algorithms (MD5/SHA1 for passwords), insecure random generators, unsafe deserialization (pickle, yaml.load).
 
 Rules:
+- Connect the affected input, protected resource and consequence to evidence in the PR. For example, a login check cannot enforce an explicit owner-only rule if the code never compares the actor with the resource owner.
+- Distinguish a private value sent to logs from an intended public identifier. Do not assume a vulnerability from a missing caller, incomplete diff or unfamiliar function name.
 - Only report genuine, actionable security issues with high confidence. Avoid theoretical or false-positive nitpicks.
 - For each finding, specify the EXACT `file_path`, `start_line`, and `end_line` in the changed file from the diff.
 - Set severity to: `critical` (exploitable vulnerability, leaked secret), `warning` (unsafe pattern or bad security practice), or `suggestion` (defense-in-depth improvement).

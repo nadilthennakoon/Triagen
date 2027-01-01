@@ -30,7 +30,6 @@ from server.infrastructure.database import create_engine, create_session_factory
 from server.infrastructure.observability import (
     get_worker_client,
     observe,
-    score,
     update,
     use_client,
 )
@@ -306,7 +305,6 @@ async def _execute_pr_review(
                         "failed_specialists": failed_specialists,
                     },
                 )
-                score(root, "review_completed", False, trace_level=True)
                 try:
                     await session.rollback()
                     await session.refresh(review)
@@ -340,7 +338,6 @@ async def _execute_pr_review(
             )
             if failed_specialists:
                 update(root, level="WARNING", status_message="partial_specialist_results")
-            score(root, "review_completed", True, trace_level=True)
 
         await on_progress(
             "review.completed",

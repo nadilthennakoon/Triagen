@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal
 
 from server.config import get_settings
@@ -128,22 +127,3 @@ def update(observation: Any, **fields: Any) -> None:
             observation.update(**fields)
         except Exception as error:
             _report_failure("update_observation", error)
-
-
-def score(observation: Any, name: str, value: bool, *, trace_level: bool = False) -> None:
-    client = _active_client.get()
-    if client is not None and observation is not None:
-        try:
-            trace_id = observation.trace_id
-            observation_id = None if trace_level else observation.id
-            score_id = sha256(f"{trace_id}:{observation_id}:{name}".encode()).hexdigest()
-            client.create_score(
-                name=name,
-                value=float(value),
-                data_type="BOOLEAN",
-                score_id=score_id,
-                trace_id=trace_id,
-                observation_id=observation_id,
-            )
-        except Exception as error:
-            _report_failure("score", error)

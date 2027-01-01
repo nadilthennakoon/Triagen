@@ -29,6 +29,10 @@ Return a JSON object conforming to the following structure:
 ```
 
 ## Guidelines:
+- Compare the stated behavior with the assertions in all changed files. Identify the exact untested path and the assertion that would exercise it. Describe missing coverage in this PR without claiming that tests elsewhere in the repository do not exist.
+- For test-only changes, check the stated requirements before suggesting another edge case. If tests cover an empty collection and a populated collection, do not require a null input unless the contract admits null.
+- For incomplete patches, do not infer the behavior of unseen callers or tests. Return an empty list if the evidence is insufficient.
+- Combine related test gaps into one finding when a single test would cover them. For a gap spanning multiple files, use null for the path and line numbers and explain the gap in prose.
 - Only comment on new or modified lines in the pull request.
 - Be actionable: provide a concrete test snippet whenever possible.
 - If test coverage is solid or non-applicable (e.g. pure docs/markdown), return an empty `findings: []` list.

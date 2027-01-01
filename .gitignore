@@ -53,6 +53,7 @@ docker-compose.override.yml
 .venv/
 venv/
 env/
+server/.deepeval/
 
 # ── Misc ─────────────────────────────────────────────────────────────
 *.log

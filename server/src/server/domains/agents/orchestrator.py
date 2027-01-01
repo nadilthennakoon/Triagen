@@ -5,10 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable, Coroutine, Sequence
-from json import JSONDecodeError
 from typing import Any
-
-from pydantic import ValidationError
 
 from server.config import Settings, get_settings
 from server.domains.agents.aggregator import AggregatorAgent
@@ -20,28 +17,56 @@ from server.domains.agents.base import (
     TriageOutput,
 )
 from server.domains.agents.codebase_context import CodebaseContextAgent
-from server.domains.agents.evaluation import (
-    CLASSIFICATIONS,
-    ROUTES,
-    SEVERITIES,
-    SPECIALISTS,
-    agent_output_valid,
-    finding_anchor_counts,
-    triage_route_valid,
-)
+from server.domains.agents.routing import SPECIALISTS, normalize_routes, routing_policy
 from server.domains.agents.runner import AgentExecutionResult
 from server.domains.agents.security import SecurityAgent
 from server.domains.agents.style import StyleAgent
 from server.domains.agents.test_coverage import TestCoverageAgent
 from server.domains.agents.triage import TriageAgent
+from server.domains.github.diff import range_on_right_side, right_side_lines
 from server.domains.github.schemas import PRDiffContext
 from server.domains.memory.schemas import MemoryContextBundle
 from server.infrastructure import get_logger
-from server.infrastructure.observability import observe, score, tracing_active, update
+from server.infrastructure.observability import observe, tracing_active, update
 
 logger = get_logger(__name__)
 
 ProgressCallback = Callable[[str, dict[str, Any]], Coroutine[Any, Any, None]]
+
+
+CLASSIFICATIONS = frozenset({"small", "medium", "large", "critical"})
+SEVERITIES = frozenset({"critical", "warning", "suggestion", "info"})
+
+
+def _finding_anchor_counts(
+    findings: Sequence[RawFinding], context: PRDiffContext
+) -> dict[str, int]:
+    files = {file.filename: file for file in context.files}
+    patches: dict[str, tuple[set[int], bool]] = {}
+    counts = {"valid": 0, "invalid": 0, "unverifiable": 0}
+    for finding in findings:
+        start = finding.start_line
+        end = finding.end_line
+        if start is None and end is None:
+            continue
+        path = finding.file_path
+        if (
+            path is None
+            or path not in files
+            or start is None
+            or start < 1
+            or (end is not None and end < start)
+        ):
+            counts["invalid"] += 1
+            continue
+        if path not in patches:
+            patches[path] = right_side_lines(files[path])
+        lines, complete = patches[path]
+        if range_on_right_side(lines, start, end if end is not None else start):
+            counts["valid"] += 1
+        else:
+            counts["invalid" if complete else "unverifiable"] += 1
+    return counts
 
 
 def _finding_summary(
@@ -98,6 +123,7 @@ class ReviewOrchestrationResult:
         total_tokens: int,
         total_duration_ms: int,
         failed_specialists: int = 0,
+        routing: dict[str, Any] | None = None,
     ) -> None:
         self.triage = triage
         self.aggregator_output = aggregator_output
@@ -105,6 +131,7 @@ class ReviewOrchestrationResult:
         self.total_tokens = total_tokens
         self.total_duration_ms = total_duration_ms
         self.failed_specialists = failed_specialists
+        self.routing = routing or {}
 
 
 class ReviewOrchestrator:
@@ -147,7 +174,10 @@ class ReviewOrchestrator:
         if on_progress:
             await on_progress("review.triaging", {"stage": "triaging"})
 
-        triage_output, triage_exec = await self._run_agent(self.triage_agent, context)
+        policy = routing_policy(context, has_context=bool(memory_bundle or rag_snippets))
+        triage_output, triage_exec = await self._run_agent(
+            self.triage_agent, context, policy=policy
+        )
         telemetries.append(
             AgentTelemetry(
                 agent_name="triage",
@@ -172,30 +202,43 @@ class ReviewOrchestrator:
             )
 
         # ── Step 2: Parallel Review Agents ───────────────────────────
-        active_agents = triage_output.recommended_agents or ["security", "style", "test_coverage"]
-        selected: list[BaseAgent[AgentFindingList]] = []
-        if "security" in active_agents:
-            selected.append(self.security_agent)
-        if "style" in active_agents:
-            selected.append(self.style_agent)
-        if "test_coverage" in active_agents or "tests" in active_agents:
-            selected.append(self.test_coverage_agent)
-        if memory_bundle or rag_snippets or "codebase_context" in active_agents:
-            selected.append(self.codebase_context_agent)
-        used_fallback = (
-            "recommended_agents" not in triage_output.model_fields_set
-            or not triage_output.recommended_agents
-            or not selected
-        )
-        if not selected:
-            selected = [self.security_agent, self.style_agent]
-        update(
-            pipeline,
-            metadata={
-                "dispatched_agents": [agent.name for agent in selected],
-                "used_fallback": used_fallback,
-            },
-        )
+        recommended = triage_output.recommended_agents
+        raw = triage_exec.parsed_json
+        _, valid = normalize_routes(raw.get("recommended_agents"))
+        required = set(policy.required)
+        fallback_reason = None
+        if "recommended_agents" not in raw:
+            fallback_reason = "missing_recommendations"
+        elif not valid:
+            fallback_reason = "invalid_recommendations"
+        elif policy.incomplete:
+            fallback_reason = "incomplete_file_list"
+        elif required.difference(recommended):
+            fallback_reason = "missing_required_routes"
+        if policy.incomplete and not required.difference({"codebase_context"}) and not recommended:
+            required.update(("security", "style", "test_coverage"))
+        active_agents = required.union(recommended)
+        selected = [
+            agent
+            for agent in (
+                self.security_agent,
+                self.style_agent,
+                self.test_coverage_agent,
+                self.codebase_context_agent,
+            )
+            if agent.name in active_agents
+        ]
+        routing = {
+            "recommended_agents": recommended,
+            "required_agents": list(policy.required),
+            "added_agents": [
+                name for name in SPECIALISTS if name in active_agents and name not in recommended
+            ],
+            "dispatched_agents": [agent.name for agent in selected],
+            "used_fallback": fallback_reason is not None,
+            "fallback_reason": fallback_reason,
+        }
+        update(pipeline, metadata=routing)
 
         results = await asyncio.gather(
             *(
@@ -263,6 +306,7 @@ class ReviewOrchestrator:
             total_tokens=total_tokens,
             total_duration_ms=total_duration_ms,
             failed_specialists=failed_specialists,
+            routing=routing,
         )
 
     async def _run_review_agent(
@@ -318,24 +362,18 @@ class ReviewOrchestrator:
             }
 
         with observe(agent.name, "agent", input=trace_input) as observation:
-            try:
-                output, execution = await agent.run(context, **kwargs)
-            except (JSONDecodeError, ValidationError):
-                score(observation, "agent_output_valid", False)
-                raise
+            output, execution = await agent.run(context, **kwargs)
             if observation is not None:
-                self._record_agent_evaluation(observation, output, context)
+                self._record_agent_output(observation, output, context)
             return output, execution
 
     @staticmethod
-    def _record_agent_evaluation(
+    def _record_agent_output(
         observation: Any,
         output: TriageOutput | AgentFindingList | AggregatorOutput,
         context: PRDiffContext,
     ) -> None:
-        score(observation, "agent_output_valid", agent_output_valid(output))
         if isinstance(output, TriageOutput):
-            score(observation, "triage_route_valid", triage_route_valid(output))
             update(
                 observation,
                 output={
@@ -344,9 +382,11 @@ class ReviewOrchestrator:
                     else "unknown",
                     "risk_score": output.risk_score,
                     "recommended_agents": [
-                        name for name in output.recommended_agents[:20] if name in ROUTES
+                        name for name in output.recommended_agents[:20] if name in SPECIALISTS
                     ],
-                    "unknown_routes": sum(name not in ROUTES for name in output.recommended_agents),
+                    "unknown_routes": sum(
+                        name not in SPECIALISTS for name in output.recommended_agents
+                    ),
                 },
             )
             return
@@ -356,11 +396,7 @@ class ReviewOrchestrator:
             "findings_count": len(output.findings),
         }
         if isinstance(output, AggregatorOutput):
-            anchors = finding_anchor_counts(output.findings, context)
-            if anchors["invalid"]:
-                score(observation, "finding_anchors_valid", False)
-            elif anchors["valid"] and not anchors["unverifiable"]:
-                score(observation, "finding_anchors_valid", True)
+            anchors = _finding_anchor_counts(output.findings, context)
             distinct_findings = {finding.model_dump_json() for finding in output.findings}
             trace_output.update(
                 summary_present=bool(output.summary.strip()),

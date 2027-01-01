@@ -54,6 +54,9 @@ class CodebaseContextAgent(BaseAgent[AgentFindingList]):
 Repository: {context.repo_full_name}
 Author: {context.author}
 
+## PR intent
+{context.description or "No description supplied."}
+
 ## Active Team Standards & Architectural Conventions
 {memory_section}
 
