@@ -17,6 +17,7 @@ Triagen is a multi-tenant GitHub Pull Request review platform that automates fir
 - [Repository Structure](#repository-structure)
 - [Getting Started](#getting-started)
 - [API Overview](#api-overview)
+- [DeepEval Results](#deepeval-results)
 - [Langfuse Tracing](#langfuse-tracing)
 - [Development Roadmap](#development-roadmap)
 - [License](#license)
@@ -28,7 +29,7 @@ Triagen is a multi-tenant GitHub Pull Request review platform that automates fir
 When a developer opens or updates a Pull Request on GitHub, Triagen runs an automated end-to-end review pipeline without blocking the webhook response:
 
 1. **Webhook Ingestion** — GitHub sends a `pull_request` event to the FastAPI backend, which validates the `HMAC-SHA256` signature, stores the raw audit event in PostgreSQL, enqueues a Celery task, and returns `202 Accepted` in under 100ms.
-2. **Triage & Agent Routing** — A Celery worker fetches the PR diff and repository configuration, then invokes the **Triage Agent** to classify the PR's size, risk, and which review agents should run.
+2. **Triage & Agent Routing** — A Celery worker fetches the PR diff and repository configuration. Triage recommends specialists, and the orchestrator checks the full changed-file list for required reviews.
 3. **Parallel Specialist Review** — Enabled specialist agents (**Security**, **Style**, **Test Coverage**) inspect the diff concurrently.
 4. **Context Enrichment (RAG & Memory)** — The **Codebase Context Agent** indexes changed and related files on-demand into Pinecone and queries team/repo conventions so findings match your actual codebase.
 5. **Synthesis & Posting** — The **Aggregator Agent** de-duplicates, prioritizes, and formats findings into a structured summary plus inline line-by-line comments posted back to the GitHub PR.
@@ -61,16 +62,16 @@ Triagen is structured as a monorepo deployed to **Google Cloud Run** (with **Doc
 
 ## Multi-Agent Review Pipeline
 
-Triagen uses a hybrid selection model (repository settings + dynamic triage) and splits model tiers for speed and cost efficiency:
+Triage sees a sample of the diff and a summary of the full file list. The orchestrator adds any required specialists that Triage omitted. For example, a backend authorization change requires Security, Style and Test Coverage even when Triage recommends Style alone.
 
 | Agent | Model | Role |
 |---|---|---|
-| **Triage Agent** | `gpt-4o-mini` | Classifies PR size, type, and risk level; decides whether to skip, run a lightweight pass, or trigger full review. |
+| **Triage Agent** | `gpt-4o-mini` | Classifies PR size and risk and recommends specialists based on the changed files and PR intent. |
 | **Security Agent** | `gpt-4o-mini` | Scans for OWASP Top 10 patterns, injection risks, exposed secrets, and risky dependency changes. |
-| **Style Agent** | `gpt-4o-mini` | Reviews naming conventions, formatting, and repository linting/style standards. |
-| **Test Coverage Agent** | `gpt-4o-mini` | Evaluates test-to-code ratio and identifies missing unit/edge-case tests. |
+| **Style Agent** | `gpt-4o-mini` | Checks changed behavior and maintainability against the stated requirements and identifies concrete consequences. |
+| **Test Coverage Agent** | `gpt-4o-mini` | Compares the stated behavior with changed tests and identifies missing assertions and untested paths. |
 | **Codebase Context Agent** | `gpt-4o-mini` | Embeds changed & related files into Pinecone and enriches findings using repository, organization, and developer memory. |
-| **Aggregator Agent** | `gpt-4o` | Synthesizes all agent outputs, removes duplicates, ranks severity (`critical`, `warning`, `suggestion`, `info`), and generates the final PR review. |
+| **Aggregator Agent** | `gpt-4o` | Checks specialist findings against PR intent and relevant patch excerpts, merges duplicates, and prioritizes the final review. |
 
 > **Extensible by design**: New agents only require a class implementing the base agent interface, a markdown prompt in `domains/agents/prompts/`, and registration in `AGENT_CONFIGS`. Extensibility hooks are also reserved for future **Duplication Detection** and **Architecture Consistency** agents.
 
@@ -114,7 +115,7 @@ Instead of continuously indexing entire repositories, Triagen indexes only what 
 | **AI & RAG** | OpenAI (`gpt-4o-mini`, `gpt-4o`, `text-embedding-3-small`), Pinecone Serverless |
 | **Workers & Cache** | Celery 5, Redis 7 |
 | **Database** | PostgreSQL 16 (`asyncpg`) |
-| **Testing & Quality** | `pytest`, `ruff`, `mypy`, ESLint, Playwright |
+| **Testing & Quality** | `pytest`, DeepEval, `ruff`, `mypy`, ESLint, Playwright |
 | **Infra & CI/CD** | Docker, Docker Compose, Terraform, Google Cloud Platform (Cloud Run, Cloud SQL, Memorystore, Secret Manager), GitHub Actions |
 
 ---
@@ -130,7 +131,7 @@ Triagen/
 │   │   ├── infrastructure/     # database, redis, pinecone, celery_app, sse, rate_limiter, logging
 │   │   └── workers/            # Celery task definitions
 │   ├── migrations/             # Alembic database migrations
-│   └── tests/                  # Unit & integration tests
+│   └── tests/                  # Unit, integration and DeepEval tests
 ├── infrastructure/
 │   └── terraform/              # GCP modules & staging/production environments
 ├── scripts/                    # Setup, OpenAPI client generation, and DB seed scripts
@@ -242,6 +243,33 @@ All application endpoints are versioned under `/api/v1/`:
 - **Analytics**: `/analytics/overview`, `/reviews`, `/agents`, `/developers`
 - **GitHub App**: `/api/v1/github/install-url`, `/repositories`, `/repositories/connect`
 - **Health**: `GET /health`, `GET /ready`
+
+---
+
+## DeepEval Results
+
+On the same 40 synthetic PRs, Triage recommended **all 120 required routes** in candidate 3. Final reviews caught **30 more expected issues** and produced **three fewer unsupported findings** than baseline 1.
+
+| Measure | Baseline 1 | Candidate 3 | Change |
+|---|---:|---:|---:|
+| Required routes recommended by Triage | 39/120 (32.5%) | 120/120 (100%) | +67.5 percentage points |
+| Required routes dispatched | 58/120 (48.3%) | 120/120 (100%) | +51.7 percentage points |
+| Extra specialist calls | 0 | 0 | 0 |
+| Final-review recall | 26/62 (41.9%) | 56/62 (90.3%) | +48.4 percentage points |
+| Unsupported findings | 33/63 (52.4%) | 30/104 (28.8%) | −23.5 percentage points |
+| Clean PRs flagged | 6/6 | 5/6 | One fewer |
+| Mean actionability on nonempty reviews | 0.52 (40 PRs) | 0.52 (39 PRs) | Unchanged at two decimals |
+| Expected issues retained by the standalone Aggregator | 24/24 | 24/24 | 0 |
+
+On `owner-a`, baseline 1 ran only Style and missed both the ownership check and its tests. Candidate 3 ran Security, Style and Test Coverage and caught both issues.
+
+The unsupported share fell as total findings rose from 63 to 104. Candidate 3 still exceeded the targets of 20% unsupported findings, at most 12 unsupported comments and at most one clean PR flagged. All four partial patches drew comments.
+
+### Evaluation method
+
+Both runs used the [DeepEval suite](server/tests/evals/README.md) and [reviewed dataset](server/tests/evals/.dataset.json) for 40 full reviews and 22 standalone tests. Triage and the specialists used `gpt-4o-mini`, the Aggregator used `gpt-4o`, and the judge used `gpt-5.4-mini-2026-03-17`. Baseline 1 recorded commit `d04e453` and candidate 3 recorded `66416d8`. The separate [24-PR holdout](server/tests/evals/holdout.json) remains unrun.
+
+Both reports cover all 62 tests. After invalid judge verdicts, baseline 1 recovered six scores by exact reference matching and two by manual review. Candidate 3 recovered three scores by manual review of saved outputs. The suite uses zero thresholds, so the CLI pass rate measures completion.
 
 ---
 

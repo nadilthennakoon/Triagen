@@ -2,6 +2,18 @@
 
 Backend API and worker service for PullSense AI-powered PR Review Platform.
 
+## Agent routing and evaluation
+
+The [routing policy](src/server/domains/agents/routing.py) checks every changed file.
+The [orchestrator](src/server/domains/agents/orchestrator.py) combines the required
+specialists with Triage's recommendations. A documentation-only change can have an
+empty specialist list. Team memory or retrieved context adds Codebase Context.
+
+In the latest DeepEval comparison, Triage recommended all 120 required routes across
+40 synthetic PRs, up from 39. Final reviews caught 56 of 62 expected issues, up from 26.
+Unsupported findings fell from 33 to 30. See the [results](../README.md#deepeval-results)
+and the [evaluation guide](tests/evals/README.md) for the test setup and paid run commands.
+
 ## Langfuse review tracing
 
 Tracing starts off. To test it, set `LANGFUSE_TRACING_ENABLED=true`, `LANGFUSE_PUBLIC_KEY`,
